@@ -10,7 +10,19 @@ From the Afterimage checkout, using the trusted sibling research checkout and it
 ../sony-a7cii-research-15fps-audit/.venv/bin/python -B burst/replay.py ../sony-a7cii-research-15fps-audit
 ```
 
-With 5 ms of simulated elapsed work, the scheduler gives the candidate a 66 ms interval and stock a 100 ms interval. At 20 ms of elapsed work the candidate interval rises to 76.199 ms. At 50 ms both return 106.199 ms. These are timer decisions under supplied inputs. The separate request-lifetime replay checks that refreshing the copied request restores the stock nominal interval.
+| Simulated elapsed work | Stock interval | Interval with 15 fps requested |
+| --- | ---: | ---: |
+| 5 ms | 100 ms | 66 ms |
+| 20 ms | 100 ms | 76.199 ms |
+| 50 ms | 106.199 ms | 106.199 ms |
+
+These timer decisions show where the request can shorten the interval. At 50 ms of simulated work, both requests produce the same interval. In a separate replay, the nominal interval went from 100 to 66 ms for the selected capture and returned to 100 ms when the copied request was refreshed. Physical exposure cadence and RAW write completion remain unmeasured.
+
+The four host tests in `test_burst.py` cover per-request selection, cadence calculations on synthetic 10 and 15 fps sequences, rejection of inconsistent metadata, and duplicate decoded frame detection. Run them from the Afterimage checkout with the prepared research Python environment.
+
+```sh
+../sony-a7cii-research-15fps-audit/.venv/bin/python -B -m unittest discover -s burst -v
+```
 
 ## Measure files from a stock camera
 
@@ -22,4 +34,10 @@ python3 burst/measure.py /path/to/one-burst
 
 The tool checks body model, firmware, crop and RAW format, checks consecutive frame numbers and millisecond EXIF capture times, and decodes every RAW to reject repeated pixel buffers. It reports the frame count, measured span, interval range, and metadata-reported focus, shutter and quality. An unreported mode needs separate confirmation. It reads files locally and does not include body serial numbers in the report.
 
-Capture cadence is the number of intervals divided by the time between the first and last frame. This describes the supplied part of the burst. EXIF does not timestamp compressor completion or the card write. A stock sample can establish a baseline. Demonstrating the increase needs distinct target-rate exposures and completed files, with AF-C assessed separately. An existing synchronized exposure, compressor and writer trace would let us identify the bottleneck.
+Capture cadence is the number of intervals divided by the time between the first and last frame. This describes the supplied part of the burst. EXIF does not timestamp compressor completion or the card write.
+
+## Next measurement
+
+1. On a stock A7C II already running firmware 2.01, use the settings above and take one fixed-focus burst lasting about two seconds. Copy every original ARW from that burst into its own directory. Record the drive mode, shutter mode and card model alongside the files so the run can be compared later. This uses the regular camera controls and requires no Afterimage installation.
+2. Run `measure.py` on that directory. Keep the frame count, capture span, average fps and minimum, median and maximum frame gaps. A long gap can be hidden by the average. Repeat with AF-C in a separate directory to measure its effect independently.
+3. Use the stock results as the reference for any future target-rate capture. Evidence for a 15 fps burst would require a timed sequence of distinct exposures with decodable, consecutive RAW files at roughly 66.7 ms per frame over the reported span. To establish where the capture pipeline runs out of time, the missing evidence is a synchronized trace covering exposure, compressor completion and the writer releasing each frame buffer.
