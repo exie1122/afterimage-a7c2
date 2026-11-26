@@ -36,7 +36,21 @@ The tool checks body model, firmware, crop and RAW format, checks consecutive fr
 
 Capture cadence is the number of intervals divided by the time between the first and last frame. This describes the supplied part of the burst. EXIF does not timestamp compressor completion or the card write.
 
-## Next measurement
+## Measured stock baseline
+
+One A7C II running firmware 2.01 produced 33 consecutive APS-C compressed RAW files in 3.202 seconds from the first exposure timestamp to the last. The decoded pixel buffer was distinct in every file. Both Sony sequence counters ran from 1 to 33. The metadata confirms continuous drive, manual focus, RAW only, and a 1/250 s exposure throughout. The extracted tags did not identify the Hi+ submode or shutter type.
+
+| Observed quantity | Result |
+| --- | ---: |
+| Average capture cadence (32 intervals) | 9.994 fps |
+| Intervals from millisecond EXIF timestamps | 1 × 98 ms, 27 × 100 ms, 4 × 101 ms |
+| Total size of the 33 ARWs | 538,718,208 bytes |
+| Mean complete ARW size | 16.325 MB |
+| Compressed RAW strip per frame | 14,833,152 bytes |
+
+At this mean file size, 15 fps would generate about 245 MB of complete ARW data per second while the burst lasts. A short burst can use the camera buffer. The files establish stock capture cadence over this run and leave compressor timing, buffer reuse, and sustained card throughput unresolved.
+
+## Repeating the baseline and evaluating a future capture
 
 1. On a stock A7C II already running firmware 2.01, use the settings above and take one fixed-focus burst lasting about two seconds. Copy every original ARW from that burst into its own directory. Record the drive mode, shutter mode and card model alongside the files so the run can be compared later. This uses the regular camera controls and requires no Afterimage installation.
 2. Run `measure.py` on that directory. Keep the frame count, capture span, average fps and minimum, median and maximum frame gaps. A long gap can be hidden by the average. Repeat with AF-C in a separate directory to measure its effect independently.

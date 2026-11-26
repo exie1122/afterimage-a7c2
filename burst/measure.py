@@ -17,6 +17,7 @@ SEQUENCE = "Sony:SequenceImageNumber"
 FOCUS = "Sony:FocusMode"
 SHUTTER = "Sony:ShutterType"
 QUALITY = "Sony:Quality"
+QUALITY2 = "Sony:Quality2"
 BODY_ID = "Sony:InternalSerialNumber"
 SEQUENCE_LABEL = "Sony:SequenceNumber"
 
@@ -42,7 +43,7 @@ def summarize(records):
         frames.append((ordinal, capture_time(rec.get(TIME))))
     if len(frames) < 2:
         raise ValueError("need at least two frames from one burst")
-    for tag in (BODY_ID, FOCUS, SHUTTER, QUALITY):
+    for tag in (BODY_ID, FOCUS, SHUTTER, QUALITY, QUALITY2):
         if len({rec.get(tag) for rec in records}) != 1:
             raise ValueError(f"inconsistent {tag} across the burst")
     frames.sort(key=lambda frame: frame[0])
@@ -61,7 +62,7 @@ def summarize(records):
             "min_gap_ms": min(gaps) * 1000, "median_gap_ms": median(gaps) * 1000,
             "max_gap_ms": max(gaps) * 1000, "focus_mode": records[0].get(FOCUS) or "unreported",
             "shutter_type": records[0].get(SHUTTER) or "unreported",
-            "file_quality": records[0].get(QUALITY) or "unreported"}
+            "file_quality": records[0].get(QUALITY2) or records[0].get(QUALITY) or "unreported"}
 
 
 def measure(directory, exiftool):
@@ -70,10 +71,10 @@ def measure(directory, exiftool):
     files = {p for p in directory.resolve().iterdir() if p.is_file() and p.suffix.lower() == ".arw"}
     if not files:
         raise ValueError("no ARW files in the supplied directory")
-    tags = [*MODE, TIME, SEQUENCE, SEQUENCE_LABEL, FOCUS, SHUTTER, QUALITY, BODY_ID]
+    tags = [*MODE, TIME, SEQUENCE, SEQUENCE_LABEL, FOCUS, SHUTTER, QUALITY, QUALITY2, BODY_ID]
     cmd = [exiftool, "-j", "-G1", *["-" + tag for tag in tags], "-ext", "ARW", str(directory.resolve())]
     records = json.loads(subprocess.check_output(cmd))
-    if len(records) != len(files) or {Path(r["SourceFile"]).resolve() for r in records} != files:
+    if len(records) != len(files) or {Path(r["SourceFile"]) for r in records} != files:
         raise ValueError("ExifTool did not return one record for each input")
     report = summarize(records)
     seen = set()

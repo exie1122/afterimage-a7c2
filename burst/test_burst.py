@@ -41,27 +41,33 @@ class BurstTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 summarize([first, {**record(2, "00.100"), **changes}])
 
-    def test_file_measurement_requires_distinct_decoded_pixels(self):
+    def test_linked_selection_requires_distinct_decoded_pixels(self):
         import numpy as np
         from types import SimpleNamespace
         from contextlib import nullcontext
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            selection = root / "selection"
+            selection.mkdir()
             records = [record(1, "00.000"), record(2, "00.100")]
             for row in records:
                 path = root / row["SourceFile"]
                 path.write_bytes(path.name.encode())
-                row["SourceFile"] = str(path)
+                link = selection / path.name
+                link.symlink_to(path)
+                row.update({"SourceFile": str(link), "Sony:Quality": "M-size RAW", "Sony:Quality2": "RAW"})
             with patch("measure.subprocess.check_output", return_value=json.dumps(records)), patch("rawpy.imread") as read:
                 def frame(value):
                     return nullcontext(SimpleNamespace(raw_image_visible=np.array([[value]], dtype=np.uint16)))
 
                 read.side_effect = [frame(1), frame(2)]
-                self.assertEqual(measure(root, "exiftool")["exif_fps"], 10)
+                report = measure(selection, "exiftool")
+                self.assertEqual(report["exif_fps"], 10)
+                self.assertEqual(report["file_quality"], "RAW")
                 read.side_effect = [frame(1), frame(1)]
                 with self.assertRaisesRegex(ValueError, "repeated decoded"):
-                    measure(root, "exiftool")
+                    measure(selection, "exiftool")
 
 
 if __name__ == "__main__":
