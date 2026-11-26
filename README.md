@@ -2,6 +2,8 @@
 
 Afterimage is an experimental Sony A7C II (ILCE-7CM2) project for firmware **2.01**, maintained by exie1122. It builds on Arcane Lantern’s open-gate field kit and khydrogenous’s Linux port. The current feature is 3:2 movie recording. **15 fps still-image burst is a future research goal.** [Original kit](https://github.com/ArcaneLantern/a7cii-open-gate-test) · [Linux port](https://github.com/ArcaneLantern/a7cii-open-gate-test/pull/2) · [GPL-3.0 license](LICENSE)
 
+The [15 fps burst prototype](burst/README.md) runs on the host. It exercises a per-shot request in the stock scheduler replay and measures capture-time spacing from existing ARWs. Camera recording remains at the stock still-image rate.
+
 The movie changes target RAM. Each desktop step also stages a helper on service flash and checks its removal. Cold booting clears runtime settings. It cannot confirm deletion of that file.
 
 The desktop launcher verifies the requested step, helper identity, cleanup readback, and the saved result before continuing. A stop can leave earlier movie changes active. Afterimage’s changes have been tested offline. The inherited Android APK predates these checks.
