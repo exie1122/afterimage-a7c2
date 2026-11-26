@@ -50,6 +50,12 @@ One A7C II running firmware 2.01 produced 33 consecutive APS-C compressed RAW fi
 
 At this mean file size, 15 fps would generate about 245 MB of complete ARW data per second while the burst lasts. A short burst can use the camera buffer. The files establish stock capture cadence over this run and leave compressor timing, buffer reuse, and sustained card throughput unresolved.
 
+## Can a desktop app select 15 fps on firmware 2.01?
+
+Sony lists the A7C II as compatible with its remote SDK and rates its fastest still drive mode, Hi+, at approximately 10 fps. An independent owner also published the USB configuration reported by an ILCE-7CM2 running 2.01. Its still-capture control lists discrete drive modes. Two entries that the owner's software displayed as unknown (`8010` and `8015`) correspond to Hi+ and Mid in libgphoto2's Sony mapping. I found no advertised 15 fps still setting in that report. The report covers one camera configuration, so it cannot rule out an undocumented capability. [Sony specifications](https://helpguide.sony.net/ilc/2360/v1/en/contents/231h_specifications_ilc2360.html) · [Sony Remote SDK](https://support.d-imaging.sony.co.jp/app/sdk/en/) · [Owner's configuration dump](https://github.com/user-attachments/files/31428190/list-all-config.txt) · [libgphoto2 drive-mode mapping](https://github.com/gphoto/libgphoto2/blob/6d5c61ef7687b74fe792e4aeae7fc40f2ad42d88/camlibs/ptp2/config.c#L5405-L5409)
+
+The host replay can request a shorter interval inside the simulated scheduler. Delivering that request on a physical body still requires an on-camera control that accepts it. A faster desktop shutter loop does not establish that control. A documented interface that exposes the target rate on this model, or a manufacturer-provided development build with that capability, would let us proceed to hardware validation.
+
 ## Repeating the baseline and evaluating a future capture
 
 1. On a stock A7C II already running firmware 2.01, use the settings above and take one fixed-focus burst lasting about two seconds. Copy every original ARW from that burst into its own directory. Record the drive mode, shutter mode and card model alongside the files so the run can be compared later. This uses the regular camera controls and requires no Afterimage installation.
