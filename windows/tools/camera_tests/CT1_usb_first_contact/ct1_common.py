@@ -11,6 +11,7 @@ Run every CT1 script with the camera environment, isolated:
 """
 import hashlib
 import json
+import os
 import plistlib
 import re
 import struct
@@ -115,9 +116,26 @@ class Session:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         self.started_utc = stamp
         self.dir = None
+        self.log_owner = None
+        self.dir_fd = None
         if write:
             self.dir = Path(root or PRIVATE_ROOT) / ("%s_%s_%s" % (test, stamp, stage))
-            self.dir.mkdir(parents=True, exist_ok=False)
+            self.dir.mkdir(mode=0o700, parents=True, exist_ok=False)
+            if os.name == "posix" and os.geteuid() == 0 and "SUDO_UID" in os.environ and "SUDO_GID" in os.environ:
+                self.log_owner = (int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"]))
+                self.dir_fd = os.open(self.dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+    def write_file(self, name, data):
+        if Path(name).name != name:
+            raise ValueError("Session filenames must be a single component")
+        if self.dir_fd is None:
+            with (self.dir / name).open("xb") as out:
+                out.write(data)
+            return
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+        with os.fdopen(os.open(name, flags, 0o600, dir_fd=self.dir_fd), "wb") as out:
+            out.write(data)
+            os.fchown(out.fileno(), *self.log_owner)
 
     def log(self, kind, **fields):
         event = {"t": round(time.monotonic() - self.t0, 4), "kind": kind}
@@ -131,10 +149,9 @@ class Session:
 
     def save_bytes(self, name, data):
         digest = sha256(data)
-        self.files[name] = {"bytes": len(data), "sha256": digest}
         if self.write:
-            with (self.dir / name).open("xb") as out:   # never overwrites
-                out.write(data)
+            self.write_file(name, data)
+        self.files[name] = {"bytes": len(data), "sha256": digest}
         self.log("file_saved", name=name, bytes=len(data), sha256=digest)
         return digest
 
@@ -142,6 +159,7 @@ class Session:
         return self.save_bytes(name, (json.dumps(obj, indent=1) + "\n").encode("utf-8"))
 
     def finish(self, status, error=None):
+        self.status = status
         manifest = {
             "test": self.test,
             "stage": self.stage,
@@ -155,10 +173,17 @@ class Session:
             "results": self.results,
         }
         if self.write:
-            (self.dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
-            with (self.dir / "transcript.jsonl").open("w", encoding="utf-8") as out:
-                for event in self.events:
-                    out.write(json.dumps(event) + "\n")
+            try:
+                transcript = "".join(json.dumps(event) + "\n" for event in self.events)
+                self.write_file("transcript.jsonl", transcript.encode("utf-8"))
+                self.write_file("manifest.json", (json.dumps(manifest, indent=1) + "\n").encode("utf-8"))
+            finally:
+                if self.dir_fd is not None:
+                    try:
+                        os.fchown(self.dir_fd, *self.log_owner)
+                    finally:
+                        os.close(self.dir_fd)
+                        self.dir_fd = None
             print("Session folder: %s" % self.dir, flush=True)
         print("Stage %s: %s%s" % (self.stage, status, (" (%s)" % error) if error else ""), flush=True)
         return manifest

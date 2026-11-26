@@ -557,7 +557,7 @@ def command(camera, code, payload):
 
 def select(camera, path):
     status, _ = command(camera, SET_FILE_PATH, b"\x00" + path)
-    if status not in (None, ST_OK):                 # CT1's simulated camera gives no status here; the real one gives 0
+    if status != ST_OK:
         raise c.StopTest("selecting %s: status %s" % (path.decode(), text(status)))
 
 
@@ -604,8 +604,9 @@ def remove(session, camera, out):
     if out["library_on_camera_after"] is False:
         session.say("Confirmed: /tmp/jiritsu/libJit.so is not on the camera")
     else:
-        session.say("!! THE LIBRARY MAY STILL BE ON THE SERVICE PARTITION (/tmp/jiritsu/libJit.so). It is not loaded again by itself "
-                    "(F409: only with /tmp/jmode set). Cold boot the camera, then run this script with --remove-only.")
+        reason = "helper still present" if out["library_on_camera_after"] is True else "helper removal could not be verified"
+        session.say("STOP: " + reason)
+        raise c.StopTest(reason)
 
 
 def check_result(data):
@@ -1098,6 +1099,8 @@ def body_run(session, camera, lib):
     remove(session, camera, out)                    # always, once the library has been sent
     if "write_error" in out:
         raise c.StopTest("the write got no answer; the result is not read")
+    if status != ST_OK:
+        raise c.StopTest("the write was not acknowledged as successful (%s); helper removal confirmed" % text(status))
 
     there, result = read(camera, RESULT_PATH)
     out["result_found"] = there
@@ -1344,7 +1347,9 @@ def body_clear_result(session, camera, lib):
     out["delete_status"], _ = command(camera, FILE_DELETE2, b"\x00\xff")
     session.say("Delete request: status %s" % text(out["delete_status"]))
     out["result_on_camera_after"] = read(camera, RESULT_PATH)[0]
-    session.say("Confirmed: no result file on the RAM disk" if out["result_on_camera_after"] is False else "!! the result file is still there")
+    if out["result_on_camera_after"]:
+        raise c.StopTest("the result file is still on the RAM disk")
+    session.say("Confirmed: no result file on the RAM disk")
 
 
 def body_remove_only(session, camera, lib):
@@ -1763,8 +1768,8 @@ def selftest(lib):
     check(stopped and sent(s).count(D) == 1 and LIB_PATH.decode() not in sim.fs and s.results["ct6"]["write_status"] == ST_LOAD_FAILED,
           "camera cannot load the library: it is still removed, and the run reports no result")
     s, sim, stopped = simulate(lib, body_run, fault="sticky")
-    check(s.results["ct6"]["library_on_camera_after"] is True and any("MAY STILL BE" in e.get("text", "") for e in s.events),
-          "remove fails: said aloud, recorded")
+    check(stopped and s.results["ct6"]["library_on_camera_after"] is True and "result_found" not in s.results["ct6"],
+          "remove fails: stop before accepting any step result")
     s, sim, stopped = simulate(lib, body_run, fault="dead")
     check(stopped and s.results["ct6"]["library_on_camera_after"] is None and "write_error" in s.results["ct6"]
           and sim.vendor_requests[-1][:3] == (1, 0xC800, 0x2855), "camera stops answering during the write: recorded as unknown, stop request still sent")
@@ -1828,6 +1833,10 @@ def main():
     parser.add_argument("--firmware-shown")
     parser.add_argument("--library-sha256", help="the SHA-256 of the library you reviewed; must equal the pinned one")
     args = parser.parse_args()
+    if args.clear_only and not args.clear_result:
+        parser.error("--clear-only requires --clear-result with the saved result hash")
+    if args.remove_only and args.clear_result:
+        parser.error("--remove-only cannot also clear a result")
     global LEVEL, LIB, LIB_SHA256, DESIGN
     LEVEL, DESIGN = args.level, args.design
     if DESIGN == "og4k_data_v1":
@@ -1860,7 +1869,7 @@ def main():
     import ct1_stage2_service as service
     global CLEAR_SHA
     CLEAR_SHA = args.clear_result
-    body = body_clear_result if (args.clear_result and args.clear_only) else body_remove_only if args.remove_only else body_run
+    body = body_clear_result if args.clear_only else body_remove_only if args.remove_only else body_run
     run_name = "level%d_run" % LEVEL + ("" if DESIGN == "og4k_data_v1" else "_" + DESIGN)
     with c.Session("clear_result" if (args.clear_result and args.clear_only) else "remove_only" if args.remove_only else run_name, test="CT6") as session:
         session.results.update(firmware_shown_on_camera=args.firmware_shown, level=LEVEL, design=DESIGN)
@@ -1876,6 +1885,8 @@ def main():
                 {False: "no (confirmed)", True: "YES", None: "not sent" if not out.get("library_sent") and not args.remove_only else "UNKNOWN"}[out.get("library_on_camera_after")]))
             print("When this test sequence is over, cold boot the camera (battery out for 10 seconds). A cold boot, or a restart, also undoes "
                   "whatever levels 5, 13, 16 and 19 wrote: do not cold boot between the steps of one test.")
+    if session.status != "completed":
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

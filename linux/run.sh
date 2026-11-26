@@ -9,7 +9,12 @@ cd "$(dirname "$0")" || exit 1
 PY="$PWD/.venv/bin/python"
 TOOLS="$PWD/../windows/tools/camera_tests/CT6_memory_read_check"
 PRIVATE="$PWD/../windows/camera_private"
-close() { echo; read -r -p "Press Return to close. "; exit "$1"; }
+close() {
+  if [ "$1" -eq 0 ] && [ -t 0 ]; then
+    read -r -p "Press Return to close. "
+  fi
+  exit "$1"
+}
 # NixOS and Nix, as setup.sh: re-exec this script inside this folder's nix shell (shell.nix),
 # which Python needs to find libusb (no ldconfig cache there). IN_NIX_SHELL stops a second entry.
 if [ -z "$IN_NIX_SHELL" ] && [ -e /nix/store ] && command -v nix-shell >/dev/null 2>&1; then
@@ -25,19 +30,22 @@ if [ ! -x "$PY" ]; then
   close 1
 fi
 case " $* " in
-  *" --dry-run "*|*" --selftest "*) "$PY" -I -B "$SCRIPT" "$@"; close $? ;;
+  *" --dry-run "*|*" --selftest "*|*" --help "*|*" -h "*) "$PY" -I -B "$SCRIPT" "$@"; close $? ;;
 esac
 echo "Linux asks for your password: unmounting the camera's memory card and taking its usb-storage"
 echo "driver over need admin rights."
-# sudo strips LD_LIBRARY_PATH (its env_reset), and NixOS has no ldconfig cache: without the path
-# pyusb could not find libusb in the root process even inside the nix shell. `env` sets it again
-# after sudo's own stripping; on other distributions the array stays empty and nothing passes.
-ASROOT=(env)
-[ -n "$LD_LIBRARY_PATH" ] && ASROOT+=("LD_LIBRARY_PATH=$LD_LIBRARY_PATH")
-# The sessions are saved as root; the same root shell gives them back to you afterwards, so a run
-# longer than sudo's 5-minute grace period doesn't ask for the password a second time (as on
-# macOS). `trap : INT` keeps that shell alive through Ctrl+C (the child still stops), so the
-# sessions are given back then too.
-sudo "${ASROOT[@]}" /bin/bash -c 'trap : INT; private=$1; shift; "$@"; status=$?
-  [ -d "$private" ] && chown -R "$SUDO_UID:$SUDO_GID" "$private"; exit $status' run "$PRIVATE" "$PY" -I -B "$SCRIPT" "$@"
+# The Nix shell identifies one libusb output. Never pass the caller's loader search path to root.
+ASROOT=()
+if [ -n "${A7CII_NIX_LIBUSB:-}" ]; then
+  if [[ ! "$A7CII_NIX_LIBUSB" =~ ^/nix/store/[0-9a-z]{32}-libusb-[0-9][0-9.]*(-lib)?/lib$ ]] ||
+     [ "$(realpath -e -- "$A7CII_NIX_LIBUSB")" != "$A7CII_NIX_LIBUSB" ] ||
+     [ ! -f "$A7CII_NIX_LIBUSB/libusb-1.0.so" ]; then
+    echo "Could not verify the Nix libusb directory." >&2
+    close 1
+  fi
+  ASROOT=(/usr/bin/env "LD_LIBRARY_PATH=$A7CII_NIX_LIBUSB")
+fi
+# Create the private parent as the desktop user. Each runner gives back only its own new files.
+(umask 077 && mkdir -p "$PRIVATE") || close 1
+sudo "${ASROOT[@]}" "$PY" -I -B "$SCRIPT" "$@"
 close $?

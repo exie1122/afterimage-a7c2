@@ -1,11 +1,7 @@
 """Apply an open-gate state to a Sony A7C II (ILCE-7CM2, firmware 2.01) for this power-on. (A7C II port of open_gate_apply.py, 2026-11-24)
 
-UNTESTED ON AN A7C II. Every step is the A7 IV's proven step (open_gate_apply.py), rebuilt for the A7C II's firmware: the same tables
-found at the A7C II's addresses, checked byte for byte, and each library run against a model A7C II (helper_c2/emu_c2_write.py).
-Nothing of it has run on an A7C II yet.
-
-Temporary. Everything goes into the camera's memory only; nothing is written to flash. A cold boot (battery out for 10 seconds)
-removes it and the camera is stock again.
+The original kit was ported from the A7 IV. A7C II owners have reported recording and playback issues.
+The movie changes target RAM. Each step stages a helper on service flash and checks its deletion separately.
 
 This script sends nothing to the camera itself. It runs pinned steps of c2_level_run.py (the A7 IV runner with the A7C II
 libraries) in order and checks each result before going on.
@@ -79,21 +75,11 @@ BOTH = "XAVC HS 4K or XAVC S 4K"
 SCREEN = [LCD_32] + ([CYCLE] if CYCLE else [])
 STATES = {
     "default": {"steps": [DMM, PIC, OUT_2560, ENC_HS_S_META] + SCREEN, "formats": BOTH, "size": "3840x2560",
-                "title": "Open gate for the Sony A7C II: a 3840x2560 recording of the whole 3:2 sensor area (UNTESTED on an A7C II)",
-                "notes": ["The rear screen shows the whole picture at 3:2 while shooting; every 16:9 picture on the rear screen fills it too. The file is",
-                          "3840x2560 and plays back in the camera at 3:2. Its MP4 headers say 3840x2560 (editors show 3:2 without a remux).",
-                          "Sony's own XML block in the file still says 3840x2160, 16:9 (as on the A7 IV). --no-meta: headers say 3840x2160."]},
+                "title": "Open gate for the Sony A7C II: a 3840x2560 3:2 recording"},
     "real57": {"steps": [DMM, PIC_57N, OUT_57, ENC_57_META] + SCREEN, "formats": "XAVC HS 4K", "size": "5760x3840",
-               "title": "Open gate for the Sony A7C II: a real 5760x3840 recording of the whole 3:2 sensor area (UNTESTED on an A7C II)",
-               "notes": ["The file is 5760x3840 with real detail (on the A7 IV: F906). Its MP4 headers say 5760x3840 (Sony's XML block still 3840x2160).",
-                         "I and P pictures only (no duplicate frames) and the first picture shown, as the A7 IV's 5.7K step. It does not play in the camera.",
-                         "--no-meta gives the earlier step (headers 3840x2160, B pictures).",
-                         "The record settings marked 100M record at about 300 Mbps (peaks to 340). The menu and the remaining time still say 100M:",
-                         "the card fills three times as fast as shown. Use a fast card (about 40 MB a second: SD V60 / V90).",
-                         "--rate100 gives the encoder step with the menu's own bit rate.",
-                         "IF THE CAMERA RESTARTS OR FREEZES: say so, with the camera_private folders."]},
+               "title": "Open gate for the Sony A7C II: a real 5760x3840 3:2 recording"},
 }
-COLD_BOOT = "Cold boot the camera (power off, battery out for 10 seconds). That returns it to stock."
+COLD_BOOT = "Cold boot the camera (power off, battery out for 10 seconds) to clear the runtime settings. Service-flash cleanup needs its own confirmation."
 
 
 def say(text=""):
@@ -159,19 +145,32 @@ def wait_for_drive(first, timeout=600):
         time.sleep(2)
 
 
-def last_result_sha():
-    if not PRIVATE.is_dir():
+def saved_result_sha(folder, reported):
+    if not isinstance(reported, str) or not re.fullmatch(r"[0-9a-f]{64}", reported):
         return None
-    for folder in sorted((p for p in PRIVATE.iterdir() if p.is_dir() and p.name.startswith("CT6_")), reverse=True):
-        try:
-            man = json.loads((folder / "manifest.json").read_text(encoding="utf8"))
-            return man["results"]["ct6"]["result"]["sha256"]
-        except (OSError, KeyError, TypeError, ValueError):
-            continue
+    try:
+        actual = hashlib.sha256((Path(folder) / "readcheck_result.txt").read_bytes()).hexdigest()
+    except OSError:
+        return None
+    return actual if actual == reported else None
+
+
+def last_result_sha():
+    # Only the latest session can authorize deleting a result left on the device.
+    folder = max((p for p in PRIVATE.glob("CT6_*") if p.is_dir()), default=None)
+    if folder is None:
+        return None
+    try:
+        man = json.loads((folder / "manifest.json").read_text(encoding="utf8"))
+        ct6 = man["results"]["ct6"]
+        if man["status"] == "completed" and ct6["library_on_camera_after"] is False:
+            return saved_result_sha(folder, ct6["result"]["sha256"])
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
     return None
 
 
-def outcome(folder, facts_key):
+def outcome(folder, facts_key, level, design, library_sha):
     man = None
     try:
         man = json.loads((Path(folder) / "manifest.json").read_text(encoding="utf8"))
@@ -181,21 +180,37 @@ def outcome(folder, facts_key):
         if why:
             return False, "the run stopped before the step began (%s)" % why, None
         return False, "the session's record could not be read (%s)" % e, None
-    res = ct6.get("result") or {}
-    f = res.get(facts_key) or {}
-    sha = res.get("sha256")
     if man.get("status") != "completed":
-        return False, "the run did not complete (%s)" % (man.get("error") or man.get("status")), sha
-    if not ct6.get("result_found") or not res.get("complete"):
+        return False, "the run did not complete (%s)" % (man.get("error") or man.get("status")), None
+    if not isinstance(ct6, dict) or ct6.get("library_on_camera_after") is not False:
+        return False, "helper removal was not confirmed; inspect this session before any further run", None
+    identity = man["results"]
+    if (identity.get("level") != level or identity.get("design") != design
+            or ct6.get("library_sha256") != library_sha or ct6.get("library_sent") is not True):
+        return False, "the session does not match the requested step and helper", None
+    if type(ct6.get("write_status")) is not int or ct6["write_status"] != 0:
+        return False, "the helper write was not acknowledged as successful", None
+    res = ct6.get("result")
+    if (not isinstance(res, dict) or ct6.get("result_found") is not True
+            or res.get("header_ok") is not True or res.get("complete") is not True):
+        return False, "the camera gave no complete result", None
+    f = res.get(facts_key)
+    sha = saved_result_sha(folder, res.get("sha256"))
+    if sha is None:
+        return False, "the saved result is missing or its hash differs from the session record", None
+    if not isinstance(f, dict):
         return False, "the camera gave no complete result", sha
-    if f.get("undo_incomplete"):
+    if f.get("undo_incomplete") is not False:
         return False, "A STEP FAILED AND ITS UNDO DID NOT COMPLETE", sha
-    if f.get("done"):
+    if f.get("undone") is True or f.get("refused") or f.get("problems"):
+        return False, "the step reported rollback, refusal or errors", sha
+    if f.get("done") is True and f.get("nothing_to_do") is True:
+        return False, "conflicting step results", sha
+    if f.get("done") is True:
         return True, "done", sha
-    if f.get("nothing_to_do"):
+    if f.get("nothing_to_do") is True:
         return True, "already in place, nothing to do", sha
-    why = "; ".join((f.get("refused") or []) + (f.get("problems") or [])) or "see the lines above"
-    return False, ("a step failed and was put back: " if f.get("undone") else "not done: ") + why, sha
+    return False, "the step did not record a successful result", sha
 
 
 def run_step(n, total, level, design, sha, facts_key, what, firmware, clear):
@@ -217,7 +232,7 @@ def run_step(n, total, level, design, sha, facts_key, what, firmware, clear):
     p.wait()
     if folder is None:
         return False, "the run ended before a session was saved (exit code %d)" % p.returncode, None
-    ok, text, got = outcome(folder, facts_key)
+    ok, text, got = outcome(folder, facts_key, level, design, sha)
     if p.returncode != 0 and ok:
         ok, text = False, "the run ended with exit code %d" % p.returncode
     return ok, text, got
@@ -283,11 +298,11 @@ def main():
     if family == "PAL":
         formats = "XAVC S 4K"
     say()
-    say("THIS HAS NOT BEEN RUN ON AN A7C II YET. It is the A7 IV's working state rebuilt for the A7C II's firmware 2.01. Every step")
-    say("checks that the camera's memory holds exactly the A7C II 2.01 stock bytes before it writes, and writes nothing otherwise.")
+    say("This kit targets A7C II firmware 2.01. Each helper")
+    say("checks the expected bytes before changing movie settings.")
     say()
-    say("This writes TEMPORARY settings into the camera's memory, in %d steps. Nothing is" % len(steps))
-    say("written to flash. A cold boot (battery out for 10 seconds) removes all of it.")
+    say("This changes movie settings in RAM in %d steps. Each step writes a temporary helper to service flash" % len(steps))
+    say("and requires a separate readback confirming that the helper is gone.")
     say()
     if not args.putback:
         say("Before you start:")
@@ -304,8 +319,11 @@ def main():
         say("  - Only %s at %s records properly. Do NOT record in another 4K format or" % (formats, rate))
         say("    frame rate, and stay in full-frame 4K: do not switch to HD, S&Q or to APS-C/Super 35")
         say("    (a mode that is not set up can stop the camera responding; it then needs a cold boot).")
-        for line in st["notes"]:
-            say("  - " + line if line[:1].isupper() else "    " + line)
+        say("  - Review open-gate clips on a computer. In-camera playback is unsupported.")
+        headers = size if ENC_HS_S_META in steps or ENC_57_META in steps else "3840x2160"
+        say("  - MP4 headers report %s. The Sony XML reports 3840x2160." % headers)
+        if ENC_57_META in steps or ENC_57_300 in steps:
+            say("  - The 100M setting targets about 300 Mbps. The displayed remaining time overestimates card capacity.")
         say("  - Do not change the NTSC/PAL Selector while it is applied.")
         say()
     else:
@@ -342,14 +360,14 @@ def main():
             if level == 5 and "holds neither" in text:
                 say("Step 2 was run for a camera set to %s and the camera's stored sensor record is not the expected one. Check Menu > Setup >" % family)
                 say("Area/Date > NTSC/PAL Selector, and that the camera is an A7C II on firmware %s. Nothing of step 2 was written." % FIRMWARE)
-            say(COLD_BOOT + " Then start again from the list at the top. Please send the newest folders in camera_private.")
+            say(COLD_BOOT + " Preserve the session folder for diagnosis.")
             raise SystemExit(1)
         say()
         say("Step %d: %s." % (n, text))
 
     say()
     say("=" * 78)
-    say("ALL %d STEPS ARE IN PLACE." % len(steps) if not args.putback else "ALL %d STEPS ARE PUT BACK: the camera is stock again." % len(steps))
+    say("ALL %d STEPS ARE IN PLACE." % len(steps) if not args.putback else "ALL %d STEPS ARE PUT BACK: the selected runtime changes were reversed." % len(steps))
     say("=" * 78)
     if args.putback:
         return
@@ -361,12 +379,11 @@ def main():
         say("  2. Switch to movie. The rear screen shows the full-height picture, squeezed.")
     if CYCLE in steps:
         say("     Press C2 to step the rear screen 3:2 -> 2:1 (1.33x) -> 2.4:1 (1.6x) -> 3:2 (say what each press shows).")
-    say("  3. Record a few seconds in %s at %s, stop, and play the clip back. The file should be %s." % (formats, rate, size))
+    say("  3. Record a few seconds in %s at %s, stop, and review the file on a computer. The file should be %s." % (formats, rate, size))
     say()
-    say("Please report (this is the first A7C II run): does it record; the clip's size and frame rate (MediaInfo); does the picture")
+    say("Please report: does it record; the clip's size and frame rate (MediaInfo); does the picture")
     say("show the whole sensor height (compare with a photo); the rear screen in movie mode; what C2 does; anything odd.")
-    say("  - Power-off, a restart or a cold boot removes the settings; run this again to get them back.")
-    say("  - If the camera misbehaves and will not respond: " + COLD_BOOT)
+    say("  - " + COLD_BOOT)
 
 
 if __name__ == "__main__":

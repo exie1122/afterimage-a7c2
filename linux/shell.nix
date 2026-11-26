@@ -17,6 +17,7 @@
 pkgs.mkShell {
   name = "a7cii-open-gate";
   packages = [ pkgs.python3 pkgs.libusb1 ];
+  A7CII_NIX_LIBUSB = pkgs.lib.makeLibraryPath [ pkgs.libusb1 ];
   shellHook = ''
     export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.libusb1 ]}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   '';

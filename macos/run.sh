@@ -7,7 +7,12 @@ cd "$(dirname "$0")" || exit 1
 PY="$PWD/.venv/bin/python"
 TOOLS="$PWD/../windows/tools/camera_tests/CT6_memory_read_check"
 PRIVATE="$PWD/../windows/camera_private"
-close() { echo; read -r -p "Press Return to close. "; exit "$1"; }
+close() {
+  if [ "$1" -eq 0 ] && [ -t 0 ]; then
+    read -r -p "Press Return to close. "
+  fi
+  exit "$1"
+}
 case "$1" in
   apply) SCRIPT="$TOOLS/open_gate_apply_c2.py" ;;
   *) echo "run.sh: first argument must be apply"; close 2 ;;
@@ -18,12 +23,10 @@ if [ ! -x "$PY" ]; then
   close 1
 fi
 case " $* " in
-  *" --dry-run "*|*" --selftest "*) "$PY" -I -B "$SCRIPT" "$@"; close $? ;;
+  *" --dry-run "*|*" --selftest "*|*" --help "*|*" -h "*) "$PY" -I -B "$SCRIPT" "$@"; close $? ;;
 esac
 echo "macOS asks for your password: taking the camera over from its own USB driver needs admin rights."
-# The sessions are saved as root; the same root shell gives them back to you afterwards, so a run longer than
-# sudo's 5-minute grace period doesn't ask for the password a second time. `trap : INT` keeps that shell alive
-# through Ctrl+C (the child still stops), so the sessions are given back then too.
-sudo /bin/bash -c 'trap : INT; private=$1; shift; "$@"; status=$?
-  [ -d "$private" ] && chown -R "$SUDO_UID:$SUDO_GID" "$private"; exit $status' run "$PRIVATE" "$PY" -I -B "$SCRIPT" "$@"
+# Create the private parent as the desktop user. Each runner gives back only its own new files.
+(umask 077 && mkdir -p "$PRIVATE") || close 1
+sudo "$PY" -I -B "$SCRIPT" "$@"
 close $?
