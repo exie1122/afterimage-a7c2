@@ -75,7 +75,7 @@ Against the pinned image it reports 100 ms → 66 ms for drive selectors 2 and 4
 - Compressor completion, buffer lifetime under backpressure and card throughput are unmeasured. A scheduler request is necessary but not sufficient.
 - The movie kit's CP site generator rejects spans below `0xB11000`, and its existing write levels target data records, CP RAM words and the AV image, not CP code. A separate CP code-write level now exists for this site (levels 32/33; see `burst/DELIVERY.md`), but it has not been cross-built, pinned or run on a camera. The design record at `burst/designs/burst15_c2_v1.json` is marked `"deployable": false` and must not be wired into the open-gate apply pipeline.
 
-The delivery path is in `burst/DELIVERY.md`: a standalone header generator, a freestanding guarded-line core with a host test, the level 32/33 helper block, build-script entries, and a Python check that the design, header and pinned image agree. It stops at the cross-build and the hardware trial; no library is built or pinned here. The trial needs one body, measured with `burst/measure.py` against the 9.994 fps stock baseline.
+The delivery path is in `burst/DELIVERY.md`: a standalone header generator, a freestanding guarded-line core with a host test, the level 32/33 helper block, build-script entries, a Python check that the design, header and pinned image agree, and both libraries built (Zig 0.13.0), pinned and run in a Unicorn harness. It stops at the hardware trial. The trial needs one body, measured with `burst/measure.py` against the 9.994 fps stock baseline.
 
 ## Repeating the baseline and evaluating a future capture
 

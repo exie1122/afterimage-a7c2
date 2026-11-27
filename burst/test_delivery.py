@@ -16,8 +16,10 @@ helper_c2/code_write_core.h, which has its own host test
 
     python3 -B burst/test_delivery.py
 
-Nothing here touches a camera, a build tree, or a library. No library SHA-256
-can be produced here; that needs build_c2_write.sh on the build machine.
+Nothing here touches a camera. It also checks that the two built libraries in
+helper_c2 match the SHA-256 pins in c2_level_run.py when they are present; the
+libraries themselves are run against a model camera by
+helper_c2/emu_code_write.py, which needs Unicorn.
 """
 from __future__ import annotations
 
@@ -266,6 +268,35 @@ class GeneratorTests(unittest.TestCase):
             path.write_text(json.dumps(d), encoding="utf8")
             with self.assertRaises(SystemExit):
                 self.gen.build(path, self.image)
+
+
+class BuiltLibraryTests(unittest.TestCase):
+    """The built libraries must match the pins the runner checks before sending them."""
+
+    PIN_SOURCE = TOOLS / "c2_level_run.py"
+    HARNESS = TOOLS / "helper_c2" / "emu_code_write.py"
+    LEVELS = (32, 33)
+
+    def pins(self):
+        text = self.PIN_SOURCE.read_text(encoding="utf8")
+        found = {(int(a), b): h for a, b, h in
+                 re.findall(r"\((\d+), \"([^\"]+)\"\): \"([0-9a-f]{64})\"", text)}
+        return {level: found.get((level, "burst15_c2_v1")) for level in self.LEVELS}
+
+    def test_both_levels_are_pinned(self):
+        pins = self.pins()
+        for level in self.LEVELS:
+            self.assertIsNotNone(pins[level], "level %d has no pin" % level)
+
+    def test_pinned_files_match_their_hash(self):
+        for level, sha in self.pins().items():
+            path = TOOLS / "helper_c2" / ("libJit_c2_level%d_burst15_c2_v1.so" % level)
+            self.assertTrue(path.is_file(), "%s is missing" % path.name)
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), sha,
+                             "%s does not match its pin" % path.name)
+
+    def test_the_emulator_harness_is_present(self):
+        self.assertTrue(self.HARNESS.is_file())
 
 
 if __name__ == "__main__":

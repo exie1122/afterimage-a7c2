@@ -1,9 +1,10 @@
 # Delivering the burst15 code patch: levels 32 and 33
 
 This is the write path for the emulator-verified two-byte change at CP virtual
-`0x4a0340` (`ldrb r1, [r1]` → `movs r1, #15`). It stops at the cross-build and
-the hardware trial. The design record stays `"deployable": false`, and
-`open_gate_apply_c2.py` does not include it.
+`0x4a0340` (`ldrb r1, [r1]` → `movs r1, #15`). Both libraries are built and
+pinned, and run in the emulator; it stops at the hardware trial. The design
+record stays `"deployable": false`, and `open_gate_apply_c2.py` does not include
+it.
 
 ## What was added
 
@@ -15,8 +16,10 @@ the hardware trial. The design record stays `"deployable": false`, and
 | `helper_c2/test_code_write_core.c` | Host test of that algorithm against the pinned line: apply, apply again, undo, guard drift, foreign bytes, read/write failures, a lost write, a malformed table, two sites, rollback. |
 | `helper/readcheck.c` | Levels 32 (apply) and 33 (put back). The only transfer call sites are the two noinline callbacks; the report reuses the level 16/17 sentences the runner already parses. |
 | `helper_c2/build_c2_write.sh` | Builds `libJit_c2_level{32,33}_burst15_c2_v1.so` from the same toolchain as the other levels. |
-| `helper_c2/emu_c2_write.py` | Level 32/33 cases, inert until the libraries exist. |
-| `c2_level_run.py` | A `TODO(32/33)` note. No pin is added until a real build prints its SHA-256. |
+| `helper_c2/emu_c2_write.py` | Level 32/33 cases. They stay inert here because the full emulator needs `helper/emu_built.py` and `build/parse_dmmcfg.py`, which the public kit does not ship. |
+| `helper_c2/emu_code_write.py` | A focused Unicorn harness for levels 32/33, because `emu_c2_write.py` needs `helper/emu_built.py` and `build/parse_dmmcfg.py`, which the public kit does not ship. Five scenarios against the real built libraries. |
+| `helper_c2/libJit_c2_level{32,33}_burst15_c2_v1.so` | The built libraries, pinned. Zig 0.13.0 (clang 18.1.6), the same toolchain that reproduces every other pin. |
+| `c2_level_run.py` | Pins for both levels, so `--level 32/33 --design burst15_c2_v1` is accepted and the SHA-256 is checked before anything is sent. |
 | `ct6_level1_run.py` | `--level 32/33` and a `level3233` result parser and report. |
 | `burst/test_delivery.py` | Offline checks that the design, the header and the pinned image agree, plus a Python model of the same algorithm. |
 
@@ -36,6 +39,31 @@ the hardware trial. The design record stays `"deployable": false`, and
 - **Idempotent.** Applying again, or undoing a stock camera, reports
   `NOTHING TO DO` and writes nothing.
 
+## Built and emulated (2026-11-26)
+
+The two libraries were built from `build_c2_write.sh` and run in Unicorn.
+
+- **Toolchain.** `ziglang==0.13.0.post1` (clang/LLD 18.1.6), linking the A7C II
+  2.01 `libsencore.so` extracted from the `nflasha15` partition. The same
+  command reproduces **all 28 existing pins byte for byte**, so the build
+  environment matches the one that produced the rest of the kit.
+- **Hashes.** Level 32
+  `b007c5a4d3a6fa6464af5ba0a64698a51e7a161d65602819b042d3bca96a808c` (19464
+  bytes), level 33
+  `d3e78ea79bd62268e15f48f844856eaf8787f107de85735a02ddc812ec15cf5b` (19720
+  bytes). Both are pinned in `c2_level_run.py`.
+- **Imports.** Only `sen_dma_transfer`, `dmm_alloc`, `dmm_free`, the same three
+  the other levels import.
+- **Emulator.** `helper_c2/emu_code_write.py` passes all five scenarios against
+  these files: apply reads before writing and changes only the two site bytes;
+  a second apply writes nothing (`NOTHING TO DO`); put-back restores the line
+  byte for byte; a drifted guard byte refuses every write; a write that lands
+  but reports failure is rolled back to stock.
+
+This proves the built ARM code does what the design says against a model
+camera. It does **not** prove the CP accepts the write or executes the new
+instruction.
+
 ## Offline checks (run here)
 
 ```sh
@@ -48,6 +76,10 @@ python3 -B burst/test_delivery.py
 
 # the existing patch definition and pinned-image tests
 python3 -B -m unittest discover -s burst -v
+
+# the built libraries, against a model camera (needs unicorn and pyelftools)
+cd windows/tools/camera_tests/CT6_memory_read_check/helper_c2
+python -B emu_code_write.py libJit_c2_level32_burst15_c2_v1.so libJit_c2_level33_burst15_c2_v1.so
 ```
 
 The helper source is also syntax-checked for both levels without a cross
@@ -59,18 +91,15 @@ gcc -fsyntax-only -std=gnu11 -ffreestanding -Wall -Wextra -Werror \
     -DLEVEL=32 '-DCODE_H="expected_code_burst15_c2_v1.h"' -I. -I../helper_c2 readcheck.c
 ```
 
-## What still has to happen on the build machine
+## What still has to happen
 
-1. `python3 -B helper_c2/gen_c2_write.py` and `helper_c2/gen_code_write.py` with
-   the extracted firmware present, to regenerate all headers from the same tree.
-2. `helper_c2/build_c2_write.sh`. It needs `work/venv_zig`, `work/extracted/...`
-   and `libsencore.so`; this checkout has none of them.
-3. `helper_c2/emu_c2_write.py` (the level 32/33 block runs only when the two
-   libraries exist).
-4. Add both `(level, design) -> SHA-256` pairs to `c2_level_run.py` `PINS`.
-   Until then the runner refuses the design, which is intended.
+Only the hardware trial. The build, the emulator run and the pins are done; a
+rebuild on another machine must use `ziglang==0.13.0.post1` to reproduce the
+pinned bytes (any other version changes them and the runner refuses, which is
+intended).
 
-No library SHA-256 is produced or guessed here.
+1. The write-observe-restore probe below, on the camera.
+2. Then the trial below: level 32, one measured burst, level 33.
 
 ## The first hardware probe: write, observe, restore
 
