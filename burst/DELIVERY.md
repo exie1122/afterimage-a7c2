@@ -98,15 +98,24 @@ rebuild on another machine must use `ziglang==0.13.0.post1` to reproduce the
 pinned bytes (any other version changes them and the runner refuses, which is
 intended).
 
-1. The write-observe-restore probe below, on the camera.
-2. Then the trial below: level 32, one measured burst, level 33.
+1. The read-only first contact: level 33 on the stock camera (reads, no write).
+2. The write-observe-restore probe below, on the camera.
+3. Then the trial below: level 32, one measured burst, level 33.
 
 ## The first hardware probe: write, observe, restore
 
-A no-op probe (write the stock bytes, read the stock bytes back) cannot tell a
-landed write from a silently dropped or write-protected one, because the
-read-back is the value that was written. Use a write-observe-restore probe
-instead, on stills, idle, not bursting:
+Before any write, there is a read-only first contact. On a stock camera, level
+33 (put back) finds every site already at its target, so it reads the line,
+checks the guards, and reports `NOTHING TO DO` with **zero writes** (verified in
+the emulator: 2 reads, 0 writes, line unchanged). If that prints
+`checks passed` and `NOTHING TO DO`, the CP line is reachable through the
+helper and matches the pinned stock image, and nothing was written. If it
+refuses, the address, the image, or the CP read path is wrong; stop.
+
+Then the write-observe-restore probe, on stills, idle, not bursting. A no-op
+probe (write the stock bytes, read the stock bytes back) cannot tell a landed
+write from a silently dropped or write-protected one, because the read-back is
+the value that was written, so use this instead:
 
 1. Read the line; check it against the pinned stock line.
 2. Write the line with the site set to the **new** bytes; read back and report
