@@ -73,9 +73,9 @@ Against the pinned image it reports 100 ms → 66 ms for drive selectors 2 and 4
 - It changes the *nominal request* only. The audit's timer replay still returns 77 ms at 20 ms of elapsed work and 107 ms at 50 ms, even with the 66 ms request.
 - The APS-C readout term is 47.699 ms, leaving about 19 ms to the ideal 66.67 ms period. Full-frame readout is 70.828 ms, already above 66 ms, so the same patch cannot produce 15 fps full frame; the verifier's full timer stage stores 66.199 ms for APS-C but 89.328 ms for full frame at an fps=15 request.
 - Compressor completion, buffer lifetime under backpressure and card throughput are unmeasured. A scheduler request is necessary but not sufficient.
-- The movie kit's CP site generator rejects spans below `0xB11000`, and its write levels target data records, CP RAM words and the AV image, not CP code. This site is CP code, so applying it needs a new CP code-write level, a pinned library build and a hardware trial. The design record at `burst/designs/burst15_c2_v1.json` is marked `"deployable": false` and must not be wired into the open-gate apply pipeline.
+- The movie kit's CP site generator rejects spans below `0xB11000`, and its existing write levels target data records, CP RAM words and the AV image, not CP code. A separate CP code-write level now exists for this site (levels 32/33; see `burst/DELIVERY.md`), but it has not been cross-built, pinned or run on a camera. The design record at `burst/designs/burst15_c2_v1.json` is marked `"deployable": false` and must not be wired into the open-gate apply pipeline.
 
-The next step is a hardware trial on one body, measured with `burst/measure.py` against the 9.994 fps stock baseline.
+The delivery path is in `burst/DELIVERY.md`: a standalone header generator, a freestanding guarded-line core with a host test, the level 32/33 helper block, build-script entries, and a Python check that the design, header and pinned image agree. It stops at the cross-build and the hardware trial; no library is built or pinned here. The trial needs one body, measured with `burst/measure.py` against the 9.994 fps stock baseline.
 
 ## Repeating the baseline and evaluating a future capture
 

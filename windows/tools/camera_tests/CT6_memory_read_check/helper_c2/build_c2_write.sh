@@ -36,5 +36,10 @@ for D in "${MPS[@]}"; do
     "${CC[@]}" -DLEVEL=$L "-DMP_H=\"expected_mp_$D.h\"" -DAVCAM_PHYS=0x401000000UL readcheck.c -o "$H/libJit_c2_level${L}_$D.so"; OUT+=("level${L}_$D")
   done
 done
+# burst15_c2_v1: CP code, one guarded 64-byte line (helper_c2/code_write_core.h). -I"$H" is where that header lives.
+for L in 32 33; do
+  "${CC[@]}" -DLEVEL=$L "-DCODE_H=\"expected_code_burst15_c2_v1.h\"" -I"$H" \
+    readcheck.c "$SEN" -o "$H/libJit_c2_level${L}_burst15_c2_v1.so"; OUT+=("level${L}_burst15_c2_v1")
+done
 cd "$H"
 for N in "${OUT[@]}"; do echo "$(sha256sum libJit_c2_$N.so | cut -d' ' -f1) $(stat -c %s libJit_c2_$N.so) $N"; done

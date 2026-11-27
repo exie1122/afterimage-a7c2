@@ -129,7 +129,14 @@ After these corrections the full suite reports 9 tests passing.
 
 ## Next step
 
-A hardware trial on one body, measured with `burst/measure.py` against the
-9.994 fps stock baseline. Before that, the patch needs a CP code-write level,
-which the current movie kit cannot provide. Both require the camera and the
-build tree, so the work stops at the hardware boundary.
+The CP code-write level now exists: levels 32 (apply) and 33 (put back), a
+standalone header generator, a freestanding guarded-line core with a host test,
+build-script entries and an offline design/header/image check. See
+`burst/DELIVERY.md`. It is not cross-built or pinned here (this checkout has no
+`work/` tree, `libsencore.so` or aarch64 toolchain), and it has not run on a
+camera.
+
+After the build machine produces and pins the libraries, the next step is the
+write-observe-restore probe and then a hardware trial on one body, measured
+with `burst/measure.py` against the 9.994 fps stock baseline. Both require the
+camera and the build tree, so the work stops at the hardware boundary.

@@ -55,6 +55,9 @@ PINS = {
     # the C2 preview routine in appFw.so (build/build_lcdcycle_c2.py; its cave is in .rela.dyn: modding/A7C2_PORT_LCDCYCLE.md)
     (19, "lcdcycle_c2_v1"): "15f0bcacb624779a3009c83f67ff732b87fcb4da5d0c39359db9d9cd35c3b1a3",
     (20, "lcdcycle_c2_v1"): "c5006d19529ad9bc30c7216dd4e5f02695bc8f01a509a0ec7caf21f434f5a212",
+    # TODO(32/33): burst15_c2_v1 (levels 32/33, helper_c2/gen_code_write.py). No pin until build_c2_write.sh has produced
+    # libJit_c2_level{32,33}_burst15_c2_v1.so on the build machine; then add both (level, design) -> SHA-256 pairs here.
+    # The design stays out of open_gate_apply_c2.py until a hardware trial (burst/DELIVERY.md).
 }
 C2 = HERE / "helper_c2"
 

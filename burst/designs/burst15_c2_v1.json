@@ -62,5 +62,5 @@
     "cold-boot recovery of a still-capture change"
   ],
   "deployable": false,
-  "deployment_blocker": "The movie kit's CP site generator rejects spans below 0xB11000, and its write levels target data records, CP RAM words and the AV image, not CP code. This site is CP code at 0x4a0340. Applying it needs a new CP code-write level, a fresh pinned library build, and a hardware trial. Do not wire this design into the open-gate apply pipeline."
+  "deployment_blocker": "A CP code-write level now exists for this site (levels 32/33; burst/DELIVERY.md), with a standalone header generator, a host-tested guarded-line core and build-script entries. It has not been cross-built, pinned or run on a camera: this checkout has no work/ tree, libsencore.so or aarch64 toolchain. Applying it needs the pinned library build and a hardware trial (write-observe-restore probe, then one measured burst). Do not wire this design into the open-gate apply pipeline."
 }

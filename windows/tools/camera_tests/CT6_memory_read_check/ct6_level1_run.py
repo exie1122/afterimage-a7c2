@@ -747,6 +747,19 @@ def check_result(data):
                               "undo_incomplete": b"UNDO INCOMPLETE" in part, "released": part.count(b"\nbuffer released\n"),
                               "refused": [m.decode() for m in re.findall(rb"^(!! .*; nothing is written)$", part, re.M)],
                               "problems": [m.decode() for m in re.findall(rb"^(?:site|undo) 0x[0-9a-f]{8}: (!! .*)$|^(!! .*)$", part, re.M) for m in m if m]}
+    if LEVEL in (32, 33):
+        head = re.search(rb"^== level 3[23]: (apply|put back) the code line of (\S+)$", data, re.M)
+        part = data[head.start():] if head else b""
+        facts["level3233"] = {"verb": head.group(1).decode() if head else None, "design": head.group(2).decode() if head else None,
+                              "checks_passed": b"\nchecks passed: the bytes beside the sites are as expected\n" in part,
+                              "as_expected": len(re.findall(rb"^site 0x[0-9a-f]{8}: as expected$", part, re.M)),
+                              "already": len(re.findall(rb"^site 0x[0-9a-f]{8}: already holds the target bytes$", part, re.M)),
+                              "written": len(re.findall(rb"^site 0x[0-9a-f]{8}: written and read back$", part, re.M)),
+                              "done": b"\nDONE: every site holds the target bytes (" in part, "nothing_to_do": b"\nNOTHING TO DO: " in part,
+                              "undone": b"\nNOT DONE: a step failed; every site this run touched was put back\n" in part,
+                              "undo_incomplete": b"UNDO INCOMPLETE" in part, "released": part.count(b"\nbuffer released\n"),
+                              "refused": [m.decode() for m in re.findall(rb"^(!! .*; nothing is written)$", part, re.M)],
+                              "problems": [m.decode() for m in re.findall(rb"^(?:site|undo) 0x[0-9a-f]{8}: (!! .*)$|^(!! .*)$", part, re.M) for m in m if m]}
     if LEVEL == 27:
         part = data.split(b"== level 27:", 1)[1] if b"== level 27:" in data else b""
         verdict = re.search(rb"^== level 27 verdict: (.*)$", part, re.M)
@@ -1193,6 +1206,15 @@ def body_run(session, camera, lib):
                        "; reported: " + "; ".join(f["problems"]) if f["problems"] else ""))
         if f["undo_incomplete"]:
             session.say("!! THE UNDO DID NOT COMPLETE: THE TABLE MAY BE PARTLY CHANGED. Cold boot the camera now (battery out for 10 seconds) before anything else.")
+    if LEVEL in (32, 33):
+        f = facts["level3233"]
+        state = ("DONE: every site holds the target bytes" if f["done"] else "nothing to do: every site already held the target bytes" if f["nothing_to_do"]
+                 else "NOT DONE, and everything touched was put back" if f["undone"] else "REFUSED before any write" if f["refused"] else "NOT DONE")
+        session.say("Level %d (%s, %s): %s. Checks before writing: %s. Pass 1: %d as expected, %d already at target; written and read back: %d%s"
+                    % (LEVEL, f["verb"], f["design"], state, "passed" if f["checks_passed"] else "NOT passed", f["as_expected"], f["already"], f["written"],
+                       "; reported: " + "; ".join(f["problems"]) if f["problems"] else ""))
+        if f["undo_incomplete"]:
+            session.say("!! THE UNDO DID NOT COMPLETE: A LINE OF COPROCESSOR CODE MAY BE PARTLY CHANGED. Cold boot the camera now (battery out for 10 seconds) before anything else.")
     if LEVEL == 23:
         f = facts["level23"]
         session.say("Level 23 (%s): verdict %s. Copies at %s; guards %d as in the file, %d not; sites %d stock, %d target, %d other%s"
@@ -1825,11 +1847,12 @@ def main():
     parser.add_argument("--remove-only", action="store_true")
     parser.add_argument("--clear-result", metavar="SHA256", help="before the run, delete the helper's result file from the RAM disk, only if its SHA-256 is this (a result already saved here)")
     parser.add_argument("--clear-only", action="store_true", help="with --clear-result: only delete that file; send no library")
-    parser.add_argument("--level", type=int, choices=sorted(set(LIBS) | {13, 14, 16, 17, 18, 19, 20, 23, 24, 25, 31}), default=1, help="which pinned build to use (default 1)")
+    parser.add_argument("--level", type=int, choices=sorted(set(LIBS) | {13, 14, 16, 17, 18, 19, 20, 23, 24, 25, 31, 32, 33}), default=1, help="which pinned build to use (default 1)")
     parser.add_argument("--design", choices=["og4k_data_v1"] + sorted(DESIGN_LIBS), default="og4k_data_v1",
                         help="for levels 5, 6 and 8: whose site table (default og4k_data_v1); for levels 13 and 14: dmmwb4080_v1 or dmmwb4688_v1; "
                              "for levels 16 and 17: outsz2560_v1, og2560e4_v1, og57cp_v1, og57cp_v2, og57cp_v3, dmmslot8_v1, dmmslot8_v2 or lcdfill_v1; for level 18: ogfile2560_hs_v1, ogfile2560_s_v1, ogfile2560_hs_s_v1, ogfile2560_hs_s_v2, ogfile57_v1, ogfile57r300_v1, ogfile57r300m1_v1, ogfile57r300m1_v2, ogfile57r300m1_v3 or ogfile57r300m1_v4; "
-                             "for levels 19 and 20: ogfile2560_hs_v1, ogfile2560_hs_s_v1, ogfile2560_hs_s_v2, ogfile57_v1, ogfile57r300_v1, ogfile57r300m1_v1, ogfile57r300m1_v2, ogfile57r300m1_v3 or ogfile57r300m1_v4")
+                             "for levels 19 and 20: ogfile2560_hs_v1, ogfile2560_hs_s_v1, ogfile2560_hs_s_v2, ogfile57_v1, ogfile57r300_v1, ogfile57r300m1_v1, ogfile57r300m1_v2, ogfile57r300m1_v3 or ogfile57r300m1_v4; "
+                             "for levels 32 and 33: burst15_c2_v1, once its libraries are built and pinned")
     parser.add_argument("--firmware-shown")
     parser.add_argument("--library-sha256", help="the SHA-256 of the library you reviewed; must equal the pinned one")
     args = parser.parse_args()

@@ -315,6 +315,38 @@ def main():
         r, t = go(L16, mem, w_allowed, lose=1)
         ok(not r.bad and "NOT DONE" in t and wstate(mem) == "stock", f"{name} level 16 with the first line write lost: everything put back")
 
+    # ---- levels 32 and 33: one line of coprocessor code (only when the libraries are built)
+    if (HERE / "libJit_c2_level32_burst15_c2_v1.so").is_file():
+        bd = json.loads((HERE.parents[4] / "burst" / "designs" / "burst15_c2_v1.json").read_text(encoding="utf8"))
+        cva = int(bd["patch"]["virtual_address"], 16)
+        cold, cnew = bytes.fromhex(bd["patch"]["old"]), bytes.fromhex(bd["patch"]["new"])
+        c_allowed = {cva + k: (o, n) for k, (o, n) in enumerate(zip(cold, cnew))}
+        L32, L33 = lib("level32_burst15_c2_v1"), lib("level33_burst15_c2_v1")
+
+        def code_state(mem):
+            vals = [(mem.read(a, 1)[0], pr) for a, pr in c_allowed.items()]
+            return "stock" if all(v == pr[0] for v, pr in vals) else "new" if all(v == pr[1] for v, pr in vals) else "mixed"
+        mem = Mem(image)
+        before = mem.snapshot()
+        r, t = go(L32, mem, c_allowed)
+        ok(not r.bad and "DONE" in t and code_state(mem) == "new" and changed_only(mem, before, c_allowed),
+           "burst15_c2_v1 level 32 on the model: the two code bytes new, nothing else changed (%d line writes)" % r.n_writes)
+        r, t = go(L32, mem, c_allowed)
+        ok(not r.bad and "NOTHING TO DO" in t and r.n_writes == 0, "burst15_c2_v1 level 32 again: nothing to do")
+        r, t = go(L33, mem, c_allowed)
+        ok(not r.bad and "DONE" in t and code_state(mem) == "stock" and changed_only(mem, before, {}),
+           "burst15_c2_v1 level 33: the two bytes stock again, byte for byte")
+        mem = Mem(image)
+        mem.write(cva + 8, bytes([mem.read(cva + 8, 1)[0] ^ 1]))
+        r, t = go(L32, mem, c_allowed)
+        ok(not r.bad and r.n_writes == 0 and "nothing is written" in t,
+           "burst15_c2_v1 level 32 with another byte of the line wrong: nothing is written")
+        mem = Mem(image)
+        before = mem.snapshot()
+        r, t = go(L32, mem, c_allowed, lose=1)
+        ok(not r.bad and "NOT DONE" in t and code_state(mem) == "stock",
+           "burst15_c2_v1 level 32 with the line write lost: everything put back")
+
     # ---- levels 19 and 20: encoder side (and the C2 routine, if built)
     av, lm = ex("nflasha3/av-cam.bin"), ex("nflasha15/lib/libmpr.so")
     av = bytes([0x5A]) * 0x1000 + av[0x1000:]
