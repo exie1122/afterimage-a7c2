@@ -31,7 +31,9 @@ struct cw_site {
 /* 0 = success, as sen_dma_transfer returns. */
 struct cw_io {
     int (*read_line)(void *ctx, u64 line_addr, u8 out[CW_LINE]);
+#ifndef CW_READ_ONLY
     int (*write_line)(void *ctx, u64 line_addr, const u8 in[CW_LINE]);
+#endif
     void *ctx;
 };
 
@@ -41,7 +43,8 @@ enum cw_verdict {
     CW_REFUSED,                  /* a read, guard or first pass failed; nothing written */
     CW_UNDONE,                   /* a later step failed; every site this run wrote was put back */
     CW_UNDO_INCOMPLETE,          /* a site this run wrote could not be put back */
-    CW_BAD_TABLE                 /* a site is malformed; no transfer was made */
+    CW_BAD_TABLE,                /* a site is malformed; no transfer was made */
+    CW_INSPECTED                 /* cw_inspect read and classified every site; nothing written */
 };
 
 /* What the event callback is told, in the order the helper's report prints it. */
@@ -99,6 +102,49 @@ static int cw_state(const struct cw_io *io, const struct cw_site *s, u8 line[CW_
     return CW_ST_OTHER;
 }
 
+#ifdef CW_READ_ONLY
+/* Read every site and classify it. This function exists only in a read-only build,
+ * where there is no write callback and no cw_run/cw_put at all. */
+static enum cw_verdict cw_inspect(const struct cw_io *io, const struct cw_site *sites, u32 n,
+                                  int *state, cw_event_fn ev, void *ctx)
+{
+    u8 line[CW_LINE];
+
+    if (!io || !io->read_line || !sites || !n || !state) return CW_BAD_TABLE;
+    for (u32 i = 0; i < n; i++) {
+        const struct cw_site *s = &sites[i];
+        if (!s->len || s->len > CW_SITE_MAX || s->line_off >= CW_LINE || s->line_off + s->len > CW_LINE
+            || (s->address & (CW_LINE - 1)) != s->line_off) {
+            if (ev) ev(ctx, CW_EV_BAD_TABLE, i, 0);
+            return CW_BAD_TABLE;
+        }
+    }
+
+    for (u32 i = 0; i < n; i++) {
+        const struct cw_site *s = &sites[i];
+        if (io->read_line(io->ctx, cw_line_base(s), line)) {
+            if (ev) ev(ctx, CW_EV_GUARD, i, CW_G_READFAIL);
+            return CW_REFUSED;
+        }
+        if (!cw_guard_ok(s, sites, n, line)) {
+            if (ev) ev(ctx, CW_EV_GUARD, i, CW_G_DRIFT);
+            return CW_REFUSED;
+        }
+        if (ev) ev(ctx, CW_EV_GUARD, i, CW_G_OK);
+    }
+    if (ev) ev(ctx, CW_EV_GUARDS_OK, 0, 0);
+
+    for (u32 i = 0; i < n; i++) {
+        int st = cw_state(io, &sites[i], line);
+        state[i] = st;
+        if (ev) ev(ctx, CW_EV_PASS1, i, st);
+        if (st == CW_ST_READFAIL) return CW_REFUSED;
+    }
+    return CW_INSPECTED;
+}
+#endif /* CW_READ_ONLY */
+
+#ifndef CW_READ_ONLY
 /* Read the line, require the guard, replace the site with `bytes`, write it back. 0 = written. */
 static int cw_put(const struct cw_io *io, const struct cw_site *s, const struct cw_site *sites, u32 n,
                   const u8 *bytes, u8 line[CW_LINE])
@@ -196,5 +242,6 @@ static enum cw_verdict cw_run(const struct cw_io *io, const struct cw_site *site
     }
     return left ? CW_UNDO_INCOMPLETE : CW_UNDONE;
 }
+#endif /* !CW_READ_ONLY */
 
 #endif

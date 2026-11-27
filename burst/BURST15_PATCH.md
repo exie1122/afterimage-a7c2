@@ -129,13 +129,18 @@ After these corrections the full suite reports 9 tests passing.
 
 ## Next step
 
-The CP code-write level now exists: levels 32 (apply) and 33 (put back), a
-standalone header generator, a freestanding guarded-line core with a host test,
-build-script entries and an offline design/header/image check. See
-`burst/DELIVERY.md`. Both libraries are built (Zig 0.13.0, the toolchain that
-reproduces every other pin), pinned, and pass the Unicorn harness
-`helper_c2/emu_code_write.py`; they have not run on a camera.
+The CP code-write level now exists: levels 32 (apply) and 33 (put back), plus a
+read-only inspection build 34 whose ELF has no write path, a standalone header
+generator, a freestanding guarded-line core with host tests, build-script
+entries and an offline design/header/image check. See `burst/DELIVERY.md`. All
+three are built (Zig 0.13.0, the toolchain that reproduces every other pin),
+pinned, and pass the Unicorn harness `helper_c2/emu_code_write.py`; they have not
+run on a camera.
 
-The next step is the write-observe-restore probe and then a hardware trial on
-one body, measured with `burst/measure.py` against the 9.994 fps stock baseline.
-Both require the camera, so the work stops at the hardware boundary.
+The next step is the read-only level 34 first contact, then the
+write-observe-restore probe and a hardware trial on one body, measured with
+`burst/measure.py` against the 9.994 fps stock baseline. Every helper is staged
+through a file on the `nflasha6` service partition, so a power loss during that
+write or delete is the one risk no read-only build removes; that is a decision
+for the body's owner. Both remaining steps require the camera, so the work stops
+at the hardware boundary.

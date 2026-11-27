@@ -62,5 +62,5 @@
     "cold-boot recovery of a still-capture change"
   ],
   "deployable": false,
-  "deployment_blocker": "A CP code-write level exists for this site (levels 32/33; burst/DELIVERY.md), with a standalone header generator, a host-tested guarded-line core, build-script entries, and both libraries built with Zig 0.13.0, pinned and run in a Unicorn harness. They have not run on a camera. Applying it needs a hardware trial (write-observe-restore probe, then one measured burst), and the CP code write protection and instruction-cache coherence are unproven. Do not wire this design into the open-gate apply pipeline."
+  "deployment_blocker": "A CP code-write level exists for this site (levels 32/33; burst/DELIVERY.md), plus a read-only inspection build (level 34) whose ELF has no CP write call. All three are built with Zig 0.13.0, pinned and run in a Unicorn harness. They have not run on a camera. Applying it needs a hardware trial (write-observe-restore probe, then one measured burst), and the CP code write protection and instruction-cache coherence are unproven. Every helper is still staged through a file on the nflasha6 service partition, so a power loss during that create or delete is not provably recoverable. Do not wire this design into the open-gate apply pipeline."
 }

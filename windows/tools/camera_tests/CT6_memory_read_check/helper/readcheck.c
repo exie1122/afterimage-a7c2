@@ -106,8 +106,8 @@
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL < 1 || LEVEL > 33 || LEVEL == 11
-#error "LEVEL must be 1 to 10, or 12 to 33"
+#if LEVEL < 1 || LEVEL > 34 || LEVEL == 11
+#error "LEVEL must be 1 to 10, or 12 to 34"
 #endif
 #if LEVEL >= 3 && defined(HOST_TEST)
 #error "levels 3 to 8 have no PC build: they call three functions of the camera's libsencore.so (see emu_built.py)"
@@ -209,8 +209,8 @@ static i64 sys_mmap_ro(int fd, u64 len, u64 off)
     return (r < 0 && r > -4096) ? -1 : r;
 }
 #endif
-/* The only writable mapping call in this file (and levels 29 and 30's ad_map_code). Levels 4 to 6, 13, 14, 16 and 17 map their own transfer buffer to fill it; levels 19 and 20 map the pages of av-cam.bin's tables; levels 24 and 25 one page of a codec firmware copy at a time; levels 29 and 30 one page of av-cam.bin's data; levels 32 and 33 their own transfer buffer. */
-#if (LEVEL >= 4 && LEVEL <= 6) || LEVEL == 13 || LEVEL == 14 || LEVEL == 16 || LEVEL == 17 || LEVEL == 19 || LEVEL == 20 || LEVEL == 24 || LEVEL == 25 || LEVEL == 27 || LEVEL == 29 || LEVEL == 30 || LEVEL == 32 || LEVEL == 33
+/* The only writable mapping call in this file (and levels 29 and 30's ad_map_code). Levels 4 to 6, 13, 14, 16 and 17 map their own transfer buffer to fill it; levels 19 and 20 map the pages of av-cam.bin's tables; levels 24 and 25 one page of a codec firmware copy at a time; levels 29 and 30 one page of av-cam.bin's data; levels 32 and 33 their own transfer buffer, and level 34 reads into its own. */
+#if (LEVEL >= 4 && LEVEL <= 6) || LEVEL == 13 || LEVEL == 14 || LEVEL == 16 || LEVEL == 17 || LEVEL == 19 || LEVEL == 20 || LEVEL == 24 || LEVEL == 25 || LEVEL == 27 || LEVEL == 29 || LEVEL == 30 || LEVEL == 32 || LEVEL == 33 || LEVEL == 34
 static i64 sys_mmap_rw(int fd, u64 len, u64 off)
 {
     i64 r = sc(NR_mmap, 0, (i64)len, 3 /* PROT_READ | PROT_WRITE */, 1 /* MAP_SHARED */, fd, (i64)off);
@@ -2958,9 +2958,12 @@ static void level31(void)
  * 64-byte stock line per site; every byte of it outside the site is a guard, and the transfer is always exactly that line. The
  * algorithm lives in helper_c2/code_write_core.h so that a host test can run it against fake memory; the callbacks below are the
  * only transfer call sites. The CP instruction cache and code write-protection are not handled or proven here (see burst/DELIVERY.md). */
-#if LEVEL == 32 || LEVEL == 33
+#if LEVEL == 32 || LEVEL == 33 || LEVEL == 34
 #ifndef CODE_H
-#error "levels 32 and 33 need -DCODE_H=\"expected_code_<design>.h\" (helper_c2/gen_code_write.py)"
+#error "levels 32, 33 and 34 need -DCODE_H=\"expected_code_<design>.h\" (helper_c2/gen_code_write.py)"
+#endif
+#if LEVEL == 34
+#define CW_READ_ONLY 1                     /* the core exposes no write callback and no cw_run/cw_put at all */
 #endif
 #include "code_write_core.h"
 #include CODE_H                            /* CODE_DESIGN, struct cw_site, code_sites[] */
@@ -2973,16 +2976,18 @@ extern u32 sen_dma_transfer(u32 dir, u64 src, u64 dst, u32 size);   /* dir 0: co
 #define F_RDWR_SYNC (2 | 0x101000)         /* O_RDWR | O_SYNC: for the helper's own buffer only */
 #define RAM_LO 0x400000000UL
 #define RAM_HI 0x500000000UL
-#define CP_LO 0x108000UL                   /* coprocessor addresses this level will read: from the image's base ... */
+#define CP_LO 0x108000UL                   /* coprocessor addresses these levels will read: from the image's base ... */
 #define CP_HI 0x10000000UL                 /* ... to 256 MB */
 #define N_SITES (sizeof code_sites / sizeof code_sites[0])
 _Static_assert(N_SITES >= 1 && N_SITES <= 16, "a short site table");
+#if LEVEL == 32 || LEVEL == 33
 #if LEVEL == 32
 #define L32_DIR 0                          /* apply: stock bytes -> changed bytes */
 #define VERB "apply"
 #else
 #define L32_DIR 1                          /* put back: changed bytes -> stock bytes */
 #define VERB "put back"
+#endif
 #endif
 
 static u64 l32_phys;
@@ -3004,6 +3009,7 @@ __attribute__((noinline)) static int cw_read_line(void *ctx, u64 addr, u8 out[CW
     for (u32 i = 0; i < CW_LINE; i++) out[i] = l32_buf[i];
     return 0;
 }
+#if LEVEL == 32 || LEVEL == 33
 /* THE ONLY TRANSFER TOWARDS THE COPROCESSOR IN LEVELS 32 AND 33. Not inlined, for the same reason. */
 __attribute__((noinline)) static int cw_write_line(void *ctx, u64 addr, const u8 in[CW_LINE])
 {
@@ -3103,6 +3109,74 @@ static void level32(void)
     cam_dmm_free(handle);
     puts_("buffer released\n");
 }
+#endif /* LEVEL == 32 || LEVEL == 33 */
+
+#if LEVEL == 34
+/* Level 34: read the pinned 64-byte line and report what it holds. The core is built with CW_READ_ONLY, so this
+ * binary has no write callback and no cw_run/cw_put at all: the absence of a write path is a property of the
+ * build, not of the arguments. See burst/DELIVERY.md. */
+static void cw_inspect_report(void *ctx, int kind, u32 i, int code)
+{
+    (void)ctx;
+    const struct cw_site *volatile sites = code_sites;
+    u32 addr = (u32)(sites[i].address & ~63UL);
+    switch (kind) {
+    case CW_EV_GUARD:
+        if (code == CW_G_READFAIL) { cw_x32("!! the line at", addr); puts_(" could not be read; nothing is written\n"); }
+        else if (code == CW_G_DRIFT) { cw_x32("!! the line at", addr); puts_(" is not as expected; nothing is written\n"); }
+        break;
+    case CW_EV_GUARDS_OK:
+        puts_("checks passed: the bytes beside the site are as expected\n");
+        break;
+    case CW_EV_BAD_TABLE:
+        puts_("!! site "); putnum((i64)i); puts_(" is not a byte span inside one 64-byte line; nothing is written\n");
+        break;
+    default:
+        break;
+    }
+}
+
+static void level34(void)
+{
+    const struct cw_site *volatile sites = code_sites;
+    u32 handle = 0;
+    puts_("== level 34: inspect the code line of " CODE_DESIGN " (read only)\n");
+    l32_phys = cam_dmm_alloc(CP_PAGE, &handle);
+    if (!l32_phys) { puts_("!! buffer allocation failed; nothing is written\n"); return; }
+    if ((l32_phys & 0x3f) || l32_phys < RAM_LO || l32_phys + CP_PAGE > RAM_HI) {
+        puts_("!! buffer address is not 64-byte aligned inside system RAM; nothing is written\n");
+        cam_dmm_free(handle);
+        return;
+    }
+    i64 fd = sys_open(TEST_ROOT "/dev/mem", F_RDWR_SYNC, 0);
+    if (fd < 0) { puts_("!! /dev/mem open failed "); putnum(fd); puts_("; nothing is written\n"); cam_dmm_free(handle); return; }
+    u64 lead = l32_phys & 0xfff, maplen = (lead + CP_PAGE + 0xfff) & ~0xfffUL;
+    i64 m = sys_mmap_rw((int)fd, maplen, l32_phys - lead);            /* the helper's own buffer, nothing else */
+    if (m == -1) { puts_("!! mmap of the buffer failed; nothing is written\n"); sys_close((int)fd); cam_dmm_free(handle); return; }
+    l32_buf = (u8 *)m + lead;
+
+    int state[N_SITES];
+    struct cw_io io;
+    io.read_line = cw_read_line;
+    io.ctx = 0;
+    enum cw_verdict v = cw_inspect(&io, sites, (u32)N_SITES, state, cw_inspect_report, 0);
+    if (v == CW_INSPECTED) {
+        for (u32 i = 0; i < (u32)N_SITES; i++) {
+            cw_x32("site", (u32)sites[i].address); puts_(": ");
+            if (state[i] == CW_ST_STOCK) puts_("holds the stock bytes\n");
+            else if (state[i] == CW_ST_CHANGED) puts_("holds the new bytes\n");
+            else if (state[i] == CW_ST_READFAIL) puts_("!! could not be read; nothing is written\n");
+            else puts_("holds neither the stock nor the new bytes; nothing is written\n");
+        }
+        puts_("READ ONLY: no byte was written\n");
+    }
+
+    sys_munmap((void *)m, maplen);
+    sys_close((int)fd);
+    cam_dmm_free(handle);
+    puts_("buffer released\n");
+}
+#endif /* LEVEL == 34 */
 #endif
 
 /* ------------------------------------------------------------------ entry */
@@ -3176,6 +3250,9 @@ static void run(void)
 #endif
 #if LEVEL == 32 || LEVEL == 33
     level32();
+#endif
+#if LEVEL == 34
+    level34();
 #endif
     puts_("== done, bytes written before this line: "); putnum((i64)out_total); puts_("\n");
     if (out_fd >= 0) sys_close(out_fd);

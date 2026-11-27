@@ -8,8 +8,10 @@ libsencore imports, models the syscalls the helper makes (open/write/close, /dev
 coprocessor line through sen_dma_transfer. It is not a substitute for the full emulator, which is why the design still says
 "deployable": false.
 
-It runs six scenarios against the real built libraries:
-  - put back on a stock line (the read-only first contact): reads and checks the
+It runs against the real built libraries:
+  - the read-only inspection build (level 34) on a stock line and on a changed
+    line: reads and classifies, writes nothing (and the build has no write path);
+  - put back on a stock line (the old read-only check): reads and checks the
     guards, reports NOTHING TO DO, and writes nothing;
   - apply on a stock line: reads first, writes exactly one line, only the two site bytes change, reports DONE;
   - apply again: NOTHING TO DO, no write;
@@ -17,7 +19,8 @@ It runs six scenarios against the real built libraries:
   - a drifted guard byte beside the site: every write is refused;
   - a write that lands but reports failure: the helper rolls the line back to stock.
 
-usage: emu_code_write.py libJit_c2_level32_burst15_c2_v1.so libJit_c2_level33_burst15_c2_v1.so
+usage: emu_code_write.py libJit_c2_level32_burst15_c2_v1.so \
+           libJit_c2_level33_burst15_c2_v1.so libJit_c2_level34_burst15_c2_v1.so
 """
 import re
 import struct
@@ -202,8 +205,8 @@ def run(lib, model, ctor_count=1):
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: emu_code_write.py <level32.so> <level33.so>")
+    if len(sys.argv) != 4:
+        raise SystemExit("usage: emu_code_write.py <level32.so> <level33.so> <level34.so>")
     addr, off, stock, changed, line = header_line()
     fails = []
 
@@ -221,7 +224,27 @@ def main():
         m = run(lib, Model(cp, allowed, **kw))
         return m, m.out.decode("utf8", "replace")
 
-    # 0. put back on a stock line: reads and guards only, no write anywhere
+    # 0a. the read-only inspection build on a stock line: reads only, no write path at all
+    cp3, allowed3 = fresh()
+    m3i, text3i = run_model(sys.argv[3], cp3, allowed3)
+    ok(m3i.bad is None, "level 34 ran on stock without an illegal transfer (%s)" % m3i.bad)
+    ok("== level 34: inspect the code line of burst15_c2_v1 (read only)" in text3i, "level 34 header printed")
+    ok("checks passed: the bytes beside the site are as expected" in text3i, "level 34 guard check passed")
+    ok("site 0x004a0340: holds the stock bytes" in text3i, "level 34 saw the stock bytes")
+    ok("READ ONLY: no byte was written" in text3i, "level 34 reported read only")
+    ok(m3i.reads >= 2, "level 34 read the line (reads=%d)" % m3i.reads)
+    ok(m3i.writes == 0, "level 34 made no write")
+    ok(all(cp3[addr + i] == line[i] for i in range(64)), "level 34 left the line unchanged")
+
+    # 0b. the same build on a changed line still only reads
+    cp3b = {addr + i: b for i, b in enumerate(line)}
+    for i in range(off, off + len(stock)):
+        cp3b[addr + i] = changed[i - off]
+    m3c, text3c = run_model(sys.argv[3], cp3b, allowed3)
+    ok("site 0x004a0340: holds the new bytes" in text3c, "level 34 saw the new bytes")
+    ok(m3c.writes == 0, "level 34 made no write on a changed line")
+
+    # 0c. put back on a stock line: reads and guards only, no write anywhere
     cp0, allowed0 = fresh()
     m0, text0 = run_model(sys.argv[2], cp0, allowed0)
     ok(m0.bad is None, "level 33 on stock made no illegal transfer (%s)" % m0.bad)

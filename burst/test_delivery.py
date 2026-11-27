@@ -275,7 +275,7 @@ class BuiltLibraryTests(unittest.TestCase):
 
     PIN_SOURCE = TOOLS / "c2_level_run.py"
     HARNESS = TOOLS / "helper_c2" / "emu_code_write.py"
-    LEVELS = (32, 33)
+    LEVELS = (32, 33, 34)
 
     def pins(self):
         text = self.PIN_SOURCE.read_text(encoding="utf8")
@@ -297,6 +297,31 @@ class BuiltLibraryTests(unittest.TestCase):
 
     def test_the_emulator_harness_is_present(self):
         self.assertTrue(self.HARNESS.is_file())
+
+
+class ReadOnlyBuildTests(unittest.TestCase):
+    """Level 34 must have no write path in the ELF, not merely a runtime refusal."""
+
+    CHECKER = TOOLS / "helper_c2" / "check_no_cp_write.py"
+    LIB = TOOLS / "helper_c2" / "libJit_c2_level34_burst15_c2_v1.so"
+
+    def test_the_checker_is_present(self):
+        self.assertTrue(self.CHECKER.is_file())
+
+    def test_level_34_has_no_cp_write_call(self):
+        try:
+            import capstone  # noqa: F401
+            import elftools  # noqa: F401
+        except ImportError:
+            self.skipTest("capstone and pyelftools are not installed")
+        if not self.LIB.is_file():
+            self.skipTest("the level 34 library is not present")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("check_no_cp_write", self.CHECKER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        values = {v for _, v in module.call_sites(self.LIB)}
+        self.assertEqual(values, {0}, "level 34 asks for a CP write: %r" % sorted(values))
 
 
 if __name__ == "__main__":

@@ -1,10 +1,11 @@
 # Delivering the burst15 code patch: levels 32 and 33
 
 This is the write path for the emulator-verified two-byte change at CP virtual
-`0x4a0340` (`ldrb r1, [r1]` → `movs r1, #15`). Both libraries are built and
-pinned, and run in the emulator; it stops at the hardware trial. The design
-record stays `"deployable": false`, and `open_gate_apply_c2.py` does not include
-it.
+`0x4a0340` (`ldrb r1, [r1]` → `movs r1, #15`). Three builds are pinned and run
+in the emulator: level 32 applies, level 33 puts back, and level 34 is a
+read-only inspection build with no write path in the binary. It stops at the
+hardware trial. The design record stays `"deployable": false`, and
+`open_gate_apply_c2.py` does not include it.
 
 ## What was added
 
@@ -12,14 +13,17 @@ it.
 | --- | --- |
 | `helper_c2/gen_code_write.py` | Standalone generator: checks the pinned image, the site and its 64-byte line, then writes `helper/expected_code_burst15_c2_v1.h`. It needs only Python and the image; unlike `gen_c2_write.py` it does not read `work/` or `build/parse_dmmcfg`. |
 | `helper/expected_code_burst15_c2_v1.h` | Generated. One site (`0x4a0340`, 2 bytes, offset 0 of its line), the whole 64-byte stock line as the guard, the stock and patched image digests. |
-| `helper_c2/code_write_core.h` | The guarded line read/modify/write algorithm, freestanding (no libc, no imports). One source of truth for the helper and the host test. |
+| `helper_c2/code_write_core.h` | The guarded line read/modify/write algorithm, freestanding (no libc, no imports). One source of truth for the helper and the host test. `-DCW_READ_ONLY` removes the write callback and `cw_run`/`cw_put` entirely. |
 | `helper_c2/test_code_write_core.c` | Host test of that algorithm against the pinned line: apply, apply again, undo, guard drift, foreign bytes, read/write failures, a lost write, a malformed table, two sites, rollback. |
-| `helper/readcheck.c` | Levels 32 (apply) and 33 (put back). The only transfer call sites are the two noinline callbacks; the report reuses the level 16/17 sentences the runner already parses. |
-| `helper_c2/build_c2_write.sh` | Builds `libJit_c2_level{32,33}_burst15_c2_v1.so` from the same toolchain as the other levels. |
-| `helper_c2/emu_c2_write.py` | Level 32/33 cases. They stay inert here because the full emulator needs `helper/emu_built.py` and `build/parse_dmmcfg.py`, which the public kit does not ship. |
-| `helper_c2/emu_code_write.py` | A focused Unicorn harness for levels 32/33, because `emu_c2_write.py` needs `helper/emu_built.py` and `build/parse_dmmcfg.py`, which the public kit does not ship. Five scenarios against the real built libraries. |
-| `helper_c2/libJit_c2_level{32,33}_burst15_c2_v1.so` | The built libraries, pinned. Zig 0.13.0 (clang 18.1.6), the same toolchain that reproduces every other pin. |
-| `c2_level_run.py` | Pins for both levels, so `--level 32/33 --design burst15_c2_v1` is accepted and the SHA-256 is checked before anything is sent. |
+| `helper_c2/test_inspect_core.c` | Host test of the read-only side: stock, changed, drifted, foreign and unreadable lines, and a malformed table. Built with `-DCW_READ_ONLY`. |
+| `helper/readcheck.c` | Levels 32 (apply), 33 (put back) and 34 (inspect, no write path). The only transfer call sites are the callbacks; the report reuses the level 16/17 sentences the runner already parses. |
+| `helper_c2/build_c2_write.sh` | Builds `libJit_c2_level{32,33,34}_burst15_c2_v1.so` from the same toolchain as the other levels; level 34 gets `-DCW_READ_ONLY`. |
+| `helper_c2/check_no_cp_write.py` | Reads the built ELF, maps the PLT entry for `sen_dma_transfer`, and checks the direction loaded into `w0` at every call site. Level 34 must have only `w0=0`; 32/33 must have both 0 and 1. |
+| `helper_c2/emu_c2_write.py` | Level 32/33/34 cases. They stay inert here because the full emulator needs `helper/emu_built.py` and `build/parse_dmmcfg.py`, which the public kit does not ship. |
+| `helper_c2/emu_code_write.py` | A focused Unicorn harness for these levels, because `emu_c2_write.py` needs the missing files. Runs the real built libraries. |
+| `helper_c2/libJit_c2_level{32,33,34}_burst15_c2_v1.so` | The built libraries, pinned. Zig 0.13.0 (clang 18.1.6), the same toolchain that reproduces every other pin. |
+| `c2_level_run.py` | Pins for all three, so `--level 32/33/34 --design burst15_c2_v1` is accepted and the SHA-256 is checked before anything is sent. |
+| `ct6_level1_run.py` | `--level 32/33/34`, a `level3233` and a `level34` result parser and report. |
 | `ct6_level1_run.py` | `--level 32/33` and a `level3233` result parser and report. |
 | `burst/test_delivery.py` | Offline checks that the design, the header and the pinned image agree, plus a Python model of the same algorithm. |
 
@@ -44,7 +48,7 @@ it.
 
 ## Built and emulated (2026-11-26)
 
-The two libraries were built from `build_c2_write.sh` and run in Unicorn.
+The three libraries were built from `build_c2_write.sh` and run in Unicorn.
 
 - **Toolchain.** `ziglang==0.13.0.post1` (clang/LLD 18.1.6), linking the A7C II
   2.01 `libsencore.so` extracted from the `nflasha15` partition. The same
@@ -54,19 +58,48 @@ The two libraries were built from `build_c2_write.sh` and run in Unicorn.
   `b007c5a4d3a6fa6464af5ba0a64698a51e7a161d65602819b042d3bca96a808c` (19464
   bytes), level 33
   `d3e78ea79bd62268e15f48f844856eaf8787f107de85735a02ddc812ec15cf5b` (19720
-  bytes). Both are pinned in `c2_level_run.py`.
+  bytes), level 34
+  `bd2e76cf3abc656c83811d824f2db4d6f08c864f7f40eb32aab93c9ebbe3b75d` (13800
+  bytes). All three are pinned in `c2_level_run.py`.
 - **Imports.** Only `sen_dma_transfer`, `dmm_alloc`, `dmm_free`, the same three
   the other levels import.
-- **Emulator.** `helper_c2/emu_code_write.py` passes all six scenarios against
-  these files: put-back on a stock line reads and guards but writes nothing;
-  apply reads before writing and changes only the two site bytes; a second apply
-  writes nothing (`NOTHING TO DO`); put-back of a patched line restores it byte
-  for byte; a drifted guard byte refuses every write; a write that lands but
-  reports failure is rolled back to stock.
+- **Read-only build.** Level 34 is compiled with `-DCW_READ_ONLY`, so the core it
+  links has no write callback and no `cw_run`/`cw_put`. `check_no_cp_write.py`
+  reads the ELF, maps the `sen_dma_transfer` PLT entry, and finds one call site
+  that loads `w0=0`; levels 32/33 have two, `w0=0` and `w0=1`.
+- **Emulator.** `helper_c2/emu_code_write.py` passes against these files. Level
+  34 reads and classifies a stock and a changed line with zero writes; put-back
+  on a stock line writes nothing; apply reads before writing and changes only the
+  two site bytes; a second apply writes nothing (`NOTHING TO DO`); put-back of a
+  patched line restores it byte for byte; a drifted guard byte refuses every
+  write; a write that lands but reports failure is rolled back to stock.
 
 This proves the built ARM code does what the design says against a model
-camera. It does **not** prove the CP accepts the write or executes the new
-instruction.
+camera. It does **not** prove the CP exposes this address to the DMA engine,
+accepts the write, or executes the new instruction.
+
+## Two independent reviews
+
+- **Qwen4 Max** (adversarial, pre-hardware): no blocking issue; found that the
+  committed harness had no level-33-on-stock scenario, which is now the harness's
+  first case, and suggested the CP-range check now in the emulator.
+- **Claude Opus 5.5** (pre-hardware): do not use level 33 as a "read-only" check.
+  It noted that `touched[i]` is set before the write, so an inconsistent read can
+  reach the undo path, which for level 33 writes the *changed* bytes. It also
+  weighted the service-partition file write more heavily than this record did.
+  Level 34 exists because of the first point; the second is addressed below and
+  is not fully removable.
+
+## What none of this makes safe
+
+Every helper, read-only or not, is delivered by writing
+`/tmp/jiritsu/libJit.so` to the service partition `nflasha6` (VFAT mounted at
+`/tmp/jiritsu`) and deleting it afterwards, because the camera's own file-write
+handler `dlopen`s that path. A power loss or USB disconnect during the create or
+the delete is not provably recoverable from the host, and this kit has no
+documented recovery for an unmountable `nflasha6`. Level 34 removes the CP write
+path; it cannot remove this. If the acceptance criterion is "no persistent risk
+to this unit", no helper should be run on the camera.
 
 ## Offline checks (run here)
 
@@ -74,6 +107,7 @@ instruction.
 # the portable core, against fake memory
 cd windows/tools/camera_tests/CT6_memory_read_check/helper_c2
 gcc -O2 -Wall -Wextra -Werror -I. -I../helper test_code_write_core.c -o /tmp/t && /tmp/t
+gcc -O2 -Wall -Wextra -Werror -I. -I../helper test_inspect_core.c -o /tmp/ti && /tmp/ti
 
 # the design, the header and the pinned image
 python3 -B burst/test_delivery.py
@@ -83,16 +117,23 @@ python3 -B -m unittest discover -s burst -v
 
 # the built libraries, against a model camera (needs unicorn and pyelftools)
 cd windows/tools/camera_tests/CT6_memory_read_check/helper_c2
-python -B emu_code_write.py libJit_c2_level32_burst15_c2_v1.so libJit_c2_level33_burst15_c2_v1.so
+python -B emu_code_write.py libJit_c2_level32_burst15_c2_v1.so \
+    libJit_c2_level33_burst15_c2_v1.so libJit_c2_level34_burst15_c2_v1.so
+
+# the ELF itself: level 34 must have no CP write call (needs capstone and pyelftools)
+python -B check_no_cp_write.py libJit_c2_level34_burst15_c2_v1.so
+python -B check_no_cp_write.py --expect write libJit_c2_level32_burst15_c2_v1.so
 ```
 
-The helper source is also syntax-checked for both levels without a cross
+The helper source is also syntax-checked for all three levels without a cross
 toolchain:
 
 ```sh
 cd windows/tools/camera_tests/CT6_memory_read_check/helper
-gcc -fsyntax-only -std=gnu11 -ffreestanding -Wall -Wextra -Werror \
-    -DLEVEL=32 '-DCODE_H="expected_code_burst15_c2_v1.h"' -I. -I../helper_c2 readcheck.c
+for L in 32 33 34; do
+  gcc -fsyntax-only -std=gnu11 -ffreestanding -Wall -Wextra -Werror \
+      -DLEVEL=$L '-DCODE_H="expected_code_burst15_c2_v1.h"' -I. -I../helper_c2 readcheck.c
+done
 ```
 
 ## What still has to happen
@@ -102,22 +143,28 @@ rebuild on another machine must use `ziglang==0.13.0.post1` to reproduce the
 pinned bytes (any other version changes them and the runner refuses, which is
 intended).
 
-1. The read-only first contact: level 33 on the stock camera (reads, no write).
+1. The read-only first contact: **level 34** on the stock camera.
 2. The write-observe-restore probe below, on the camera.
 3. Then the trial below: level 32, one measured burst, level 33.
 
 ## The first hardware probe: write, observe, restore
 
-Before any write, there is a read-only first contact. On a stock camera, level
-33 (put back) finds every site already at its target, so it reads the line,
-checks the guards, and reports `NOTHING TO DO` with **zero CP writes**. The
-emulator harness runs exactly this as its first scenario against the built
-library: 2 reads, 0 `sen_dma_transfer` writes, no pass 2, no undo, line
-unchanged. (`dmm_alloc`/`dmm_free` are opaque imports and are not modeled; they
-are the same allocator the kit's established read-only levels use.) If it prints
-`checks passed` and `NOTHING TO DO`, the CP line is reachable through the helper
-and matches the pinned stock image, and nothing was written. If it refuses, the
-address, the image, or the CP read path is wrong; stop.
+Before any write, there is a read-only first contact with **level 34**, not level
+33. Level 33 is a put-back build: it still contains a write path, and its undo
+can select the *changed* bytes if a read is inconsistent (`code_write_core.h`,
+`touched[i] = 1` before the write and `back = direction ? changed : stock` in the
+undo). That cannot happen on a stock camera with correct reads, but a read-only
+check should not depend on that. Level 34 is compiled with `-DCW_READ_ONLY`: the
+core has no write callback and no `cw_run`/`cw_put`, and `check_no_cp_write.py`
+confirms from the ELF that its only `sen_dma_transfer` call loads `w0=0`.
+
+On a stock camera level 34 reads the 64-byte line, checks the guard, reports
+`site 0x004a0340: holds the stock bytes` and `READ ONLY: no byte was written`.
+The emulator harness runs this against the built library on a stock and a changed
+line, with zero writes. If it prints `checks passed` and the stock line, the CP
+line is reachable through the helper and matches the pinned stock image, and
+nothing was written. If it refuses, the address, the image, or the CP read path
+is wrong; stop.
 
 Then the write-observe-restore probe, on stills, idle, not bursting. A no-op
 probe (write the stock bytes, read the stock bytes back) cannot tell a landed
@@ -166,12 +213,20 @@ Two things follow, and one does not:
   9.994 fps with no error. Any power-off means: let it cool, re-apply, and start
   the measurement again. Never compare a "patched" run that may have shut down.
 
-For the trial: set Auto Power OFF Temp to **High** if the menu offers it, keep
-the burst short, undo afterwards, and stop at the first overheat warning rather
-than letting it cut off.
+For the read-only check, leave Auto Power OFF Temp at **Standard**; the body is
+idle and there is nothing to gain. For the burst trial, **High** is optional: it
+raises the shutdown threshold but does not disable thermal protection, so it buys
+runtime at the cost of less margin. Either way, keep the burst short, undo
+afterwards, and stop at the first overheat warning rather than letting it cut off.
 
 ## Unknowns, stated as unknowns
 
+- **Whether the CP exposes `0x4a0340` to this DMA engine in this state.** The
+  bytes and the address match the stock image, and the range is inside the window
+  other levels use, but no successful read trace from a matching body exists for
+  this address. If the transfer returns an error the helper refuses; if it stalls,
+  nothing in the helper can abort it. A purely volatile stall should clear on a
+  battery pull; an interrupted flash operation would not.
 - **CP code write protection.** Whether the coprocessor accepts a line write to
   its own code memory is unproven. The write-observe-restore probe tests it.
 - **CP instruction-cache coherence.** Levels 29/30 maintain the *main

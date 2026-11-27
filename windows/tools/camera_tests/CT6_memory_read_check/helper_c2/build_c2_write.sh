@@ -37,8 +37,12 @@ for D in "${MPS[@]}"; do
   done
 done
 # burst15_c2_v1: CP code, one guarded 64-byte line (helper_c2/code_write_core.h). -I"$H" is where that header lives.
-for L in 32 33; do
-  "${CC[@]}" -DLEVEL=$L "-DCODE_H=\"expected_code_burst15_c2_v1.h\"" -I"$H" \
+# Levels 32/33 write; level 34 is the read-only inspection build: -DCW_READ_ONLY removes the write callback and
+# cw_run/cw_put from the core, so the binary has no CP write path at all (burst/DELIVERY.md).
+for L in 32 33 34; do
+  EXTRA=()
+  if [ "$L" = 34 ]; then EXTRA=(-DCW_READ_ONLY); fi
+  "${CC[@]}" -DLEVEL=$L "-DCODE_H=\"expected_code_burst15_c2_v1.h\"" -I"$H" "${EXTRA[@]}" \
     readcheck.c "$SEN" -o "$H/libJit_c2_level${L}_burst15_c2_v1.so"; OUT+=("level${L}_burst15_c2_v1")
 done
 cd "$H"

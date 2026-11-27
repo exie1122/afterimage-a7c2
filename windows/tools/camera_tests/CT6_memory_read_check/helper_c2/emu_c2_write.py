@@ -315,7 +315,7 @@ def main():
         r, t = go(L16, mem, w_allowed, lose=1)
         ok(not r.bad and "NOT DONE" in t and wstate(mem) == "stock", f"{name} level 16 with the first line write lost: everything put back")
 
-    # ---- levels 32 and 33: one line of coprocessor code (only when the libraries are built)
+    # ---- levels 32/33 (apply/put back) and 34 (read only): one line of coprocessor code (only when the libraries are built)
     if (HERE / "libJit_c2_level32_burst15_c2_v1.so").is_file():
         bd = json.loads((HERE.parents[4] / "burst" / "designs" / "burst15_c2_v1.json").read_text(encoding="utf8"))
         cva = int(bd["patch"]["virtual_address"], 16)
@@ -326,6 +326,13 @@ def main():
         def code_state(mem):
             vals = [(mem.read(a, 1)[0], pr) for a, pr in c_allowed.items()]
             return "stock" if all(v == pr[0] for v, pr in vals) else "new" if all(v == pr[1] for v, pr in vals) else "mixed"
+        if (HERE / "libJit_c2_level34_burst15_c2_v1.so").is_file():
+            mem = Mem(image)
+            before = mem.snapshot()
+            r, t = go(lib("level34_burst15_c2_v1"), mem, c_allowed)
+            ok(not r.bad and "READ ONLY: no byte was written" in t and r.n_writes == 0
+               and code_state(mem) == "stock" and mem.snapshot() == before,
+               "burst15_c2_v1 level 34 on the model: the stock line read, no write at all")
         mem = Mem(image)
         before = mem.snapshot()
         r, t = go(L32, mem, c_allowed)

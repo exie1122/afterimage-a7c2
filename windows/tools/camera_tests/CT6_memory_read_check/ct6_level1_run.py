@@ -760,6 +760,18 @@ def check_result(data):
                               "undo_incomplete": b"UNDO INCOMPLETE" in part, "released": part.count(b"\nbuffer released\n"),
                               "refused": [m.decode() for m in re.findall(rb"^(!! .*; nothing is written)$", part, re.M)],
                               "problems": [m.decode() for m in re.findall(rb"^(?:site|undo) 0x[0-9a-f]{8}: (!! .*)$|^(!! .*)$", part, re.M) for m in m if m]}
+    if LEVEL == 34:
+        head = re.search(rb"^== level 34: inspect the code line of (\S+) \(read only\)$", data, re.M)
+        part = data[head.start():] if head else b""
+        facts["level34"] = {"design": head.group(1).decode() if head else None,
+                            "checks_passed": b"\nchecks passed: the bytes beside the site are as expected\n" in part,
+                            "stock": len(re.findall(rb"^site 0x[0-9a-f]{8}: holds the stock bytes$", part, re.M)),
+                            "changed": len(re.findall(rb"^site 0x[0-9a-f]{8}: holds the new bytes$", part, re.M)),
+                            "other": len(re.findall(rb"^site 0x[0-9a-f]{8}: holds neither the stock nor the new bytes$", part, re.M)),
+                            "read_only": b"\nREAD ONLY: no byte was written\n" in part,
+                            "released": part.count(b"\nbuffer released\n"),
+                            "refused": [m.decode() for m in re.findall(rb"^(!! .*; nothing is written)$", part, re.M)],
+                            "problems": [m.decode() for m in re.findall(rb"^(?:site|undo) 0x[0-9a-f]{8}: (!! .*)$|^(!! .*)$", part, re.M) for m in m if m]}
     if LEVEL == 27:
         part = data.split(b"== level 27:", 1)[1] if b"== level 27:" in data else b""
         verdict = re.search(rb"^== level 27 verdict: (.*)$", part, re.M)
@@ -1215,6 +1227,16 @@ def body_run(session, camera, lib):
                        "; reported: " + "; ".join(f["problems"]) if f["problems"] else ""))
         if f["undo_incomplete"]:
             session.say("!! THE UNDO DID NOT COMPLETE: A LINE OF COPROCESSOR CODE MAY BE PARTLY CHANGED. Cold boot the camera now (battery out for 10 seconds) before anything else.")
+    if LEVEL == 34:
+        f = facts["level34"]
+        state = ("READ ONLY: the line is stock" if f["read_only"] and f["stock"]
+                 else "READ ONLY: the line is already the new bytes" if f["read_only"] and f["changed"]
+                 else "READ ONLY: the site is neither stock nor new" if f["read_only"]
+                 else "REFUSED, nothing read" if f["refused"] else "NO REPORT")
+        session.say("Level 34 (inspect, %s): %s. Guard: %s. Sites: %d stock, %d new, %d other. Buffer released: %d%s"
+                    % (f["design"], state, "passed" if f["checks_passed"] else "NOT passed",
+                       f["stock"], f["changed"], f["other"], f["released"],
+                       "; reported: " + "; ".join(f["problems"]) if f["problems"] else ""))
     if LEVEL == 23:
         f = facts["level23"]
         session.say("Level 23 (%s): verdict %s. Copies at %s; guards %d as in the file, %d not; sites %d stock, %d target, %d other%s"
@@ -1847,7 +1869,7 @@ def main():
     parser.add_argument("--remove-only", action="store_true")
     parser.add_argument("--clear-result", metavar="SHA256", help="before the run, delete the helper's result file from the RAM disk, only if its SHA-256 is this (a result already saved here)")
     parser.add_argument("--clear-only", action="store_true", help="with --clear-result: only delete that file; send no library")
-    parser.add_argument("--level", type=int, choices=sorted(set(LIBS) | {13, 14, 16, 17, 18, 19, 20, 23, 24, 25, 31, 32, 33}), default=1, help="which pinned build to use (default 1)")
+    parser.add_argument("--level", type=int, choices=sorted(set(LIBS) | {13, 14, 16, 17, 18, 19, 20, 23, 24, 25, 31, 32, 33, 34}), default=1, help="which pinned build to use (default 1)")
     parser.add_argument("--design", choices=["og4k_data_v1"] + sorted(DESIGN_LIBS), default="og4k_data_v1",
                         help="for levels 5, 6 and 8: whose site table (default og4k_data_v1); for levels 13 and 14: dmmwb4080_v1 or dmmwb4688_v1; "
                              "for levels 16 and 17: outsz2560_v1, og2560e4_v1, og57cp_v1, og57cp_v2, og57cp_v3, dmmslot8_v1, dmmslot8_v2 or lcdfill_v1; for level 18: ogfile2560_hs_v1, ogfile2560_s_v1, ogfile2560_hs_s_v1, ogfile2560_hs_s_v2, ogfile57_v1, ogfile57r300_v1, ogfile57r300m1_v1, ogfile57r300m1_v2, ogfile57r300m1_v3 or ogfile57r300m1_v4; "

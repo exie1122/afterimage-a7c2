@@ -1,11 +1,12 @@
-"""Sony A7C II (ILCE-7CM2) firmware 2.01: run ONE pinned write library of the A7C II open-gate kit (A7C II port, 2026-11-24).
+"""Sony A7C II (ILCE-7CM2) firmware 2.01: run ONE pinned library of the A7C II open-gate kit (A7C II port, 2026-11-24).
 
   python -I -B c2_level_run.py --go --level <L> --design <name> --firmware-shown 2.01 --library-sha256 <the pinned hash>
   python -I -B c2_level_run.py --dry-run | --selftest --level <L> --design <name>
 
 It is the A7 IV runner (ct6_level1_run.py: the fixed packet list and guard, the simulated camera, the session steps, the result
 reader) with the A7C II's libraries and pins, its firmware version, and the simulated camera's helper answering with a canned result
-(the libraries themselves were run against a model A7C II by helper_c2/emu_c2_write.py). open_gate_apply_c2.py runs it once per step.
+(the libraries themselves were run against a model A7C II by helper_c2/emu_code_write.py; helper_c2/check_no_cp_write.py
+confirms from the ELF that level 34 has no CP write call). open_gate_apply_c2.py runs it once per step.
 
 The libraries are the A7 IV helper's write levels (helper/readcheck.c) built with the A7C II's tables (helper_c2/build_c2_write.sh).
 Each refuses to write unless every byte it will change, and its guards, hold the A7C II 2.01 stock values: on any other camera or
@@ -55,13 +56,17 @@ PINS = {
     # the C2 preview routine in appFw.so (build/build_lcdcycle_c2.py; its cave is in .rela.dyn: modding/A7C2_PORT_LCDCYCLE.md)
     (19, "lcdcycle_c2_v1"): "15f0bcacb624779a3009c83f67ff732b87fcb4da5d0c39359db9d9cd35c3b1a3",
     (20, "lcdcycle_c2_v1"): "c5006d19529ad9bc30c7216dd4e5f02695bc8f01a509a0ec7caf21f434f5a212",
-    # burst15_c2_v1 (levels 32/33, helper_c2/gen_code_write.py): one guarded 64-byte line of CP code, ldrb r1,[r1] -> movs r1,#15.
-    # Built 2026-11-26 with ziglang 0.13.0.post1 (clang 18.1.6), which reproduces all 28 pins above byte for byte from
-    # build_c2_write.sh and the A7C II 2.01 libsencore.so. helper_c2/emu_code_write.py passes all five scenarios against these
+    # burst15_c2_v1 (levels 32/33/34, helper_c2/gen_code_write.py): one guarded 64-byte line of CP code,
+    # ldrb r1,[r1] -> movs r1,#15. Level 32 applies, 33 puts back, and 34 is the read-only inspection build:
+    # -DCW_READ_ONLY removes the write callback and cw_run/cw_put from the core, and check_no_cp_write.py proves
+    # from the ELF that its only sen_dma_transfer call loads w0=0.
+    # Built 2026-11-26 with ziglang 0.13.0.post1 (clang 18.1.6), which reproduces all 28 earlier pins byte for byte
+    # from build_c2_write.sh and the A7C II 2.01 libsencore.so. helper_c2/emu_code_write.py passes against these
     # files. The design is still "deployable": false and stays out of open_gate_apply_c2.py until a hardware trial
     # (burst/DELIVERY.md): a code write that lands in the emulator is not a proven physical burst.
     (32, "burst15_c2_v1"): "b007c5a4d3a6fa6464af5ba0a64698a51e7a161d65602819b042d3bca96a808c",
     (33, "burst15_c2_v1"): "d3e78ea79bd62268e15f48f844856eaf8787f107de85735a02ddc812ec15cf5b",
+    (34, "burst15_c2_v1"): "bd2e76cf3abc656c83811d824f2db4d6f08c864f7f40eb32aab93c9ebbe3b75d",
 }
 C2 = HERE / "helper_c2"
 
