@@ -26,6 +26,7 @@ import importlib.util
 import json
 import os
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -251,18 +252,20 @@ class GeneratorTests(unittest.TestCase):
         d["patch"]["old"] = old.hex()
         d["patch"]["new"] = bytes(b ^ 0xFF for b in old).hex()
         d["evidence"].pop("patched_sha256", None)
-        path = Path(os.environ.get("TMPDIR", "/tmp/opencode")) / "burst15_crossing.json"
-        path.write_text(json.dumps(d), encoding="utf8")
-        with self.assertRaises(SystemExit):
-            self.gen.build(path, self.image)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "burst15_crossing.json"
+            path.write_text(json.dumps(d), encoding="utf8")
+            with self.assertRaises(SystemExit):
+                self.gen.build(path, self.image)
 
     def test_generator_refuses_a_wrong_pinned_patched_digest(self):
         d = json.loads(DESIGN.read_text(encoding="utf8"))
         d["evidence"]["patched_sha256"] = "0" * 64
-        path = Path(os.environ.get("TMPDIR", "/tmp/opencode")) / "burst15_badpatch.json"
-        path.write_text(json.dumps(d), encoding="utf8")
-        with self.assertRaises(SystemExit):
-            self.gen.build(path, self.image)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "burst15_badpatch.json"
+            path.write_text(json.dumps(d), encoding="utf8")
+            with self.assertRaises(SystemExit):
+                self.gen.build(path, self.image)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 /* Host test for code_write_core.h against the pinned burst15_c2_v1 line.
  *
- *   cc -O2 -Wall -Wextra -Werror -I. test_code_write_core.c -o test_code_write_core
+ *   cc -O2 -Wall -Wextra -Werror -I. -I../helper test_code_write_core.c -o test_code_write_core
  *   ./test_code_write_core
  *
  * Fake memory stands in for the coprocessor line; the test checks that the
