@@ -28,7 +28,10 @@ it.
 - **Fail closed.** Every byte of the 64-byte line outside the site must equal the
   pinned stock line before anything is written, and the line is re-read
   immediately before the write. Any drift, read failure, unexpected site bytes,
-  or malformed table refuses with no transfer.
+  or malformed table refuses with no transfer. The re-read narrows but cannot
+  close the window between the guard read and the write; the line is static code,
+  so a concurrent change by the CP is not expected, but the sequence is not
+  atomic.
 - **Only the site changes.** The transfer is always one whole 64-byte line; the
   core replaces only the site's two bytes.
 - **Read-back.** After each write the line is read back and the site must hold
@@ -54,11 +57,12 @@ The two libraries were built from `build_c2_write.sh` and run in Unicorn.
   bytes). Both are pinned in `c2_level_run.py`.
 - **Imports.** Only `sen_dma_transfer`, `dmm_alloc`, `dmm_free`, the same three
   the other levels import.
-- **Emulator.** `helper_c2/emu_code_write.py` passes all five scenarios against
-  these files: apply reads before writing and changes only the two site bytes;
-  a second apply writes nothing (`NOTHING TO DO`); put-back restores the line
-  byte for byte; a drifted guard byte refuses every write; a write that lands
-  but reports failure is rolled back to stock.
+- **Emulator.** `helper_c2/emu_code_write.py` passes all six scenarios against
+  these files: put-back on a stock line reads and guards but writes nothing;
+  apply reads before writing and changes only the two site bytes; a second apply
+  writes nothing (`NOTHING TO DO`); put-back of a patched line restores it byte
+  for byte; a drifted guard byte refuses every write; a write that lands but
+  reports failure is rolled back to stock.
 
 This proves the built ARM code does what the design says against a model
 camera. It does **not** prove the CP accepts the write or executes the new
@@ -106,11 +110,14 @@ intended).
 
 Before any write, there is a read-only first contact. On a stock camera, level
 33 (put back) finds every site already at its target, so it reads the line,
-checks the guards, and reports `NOTHING TO DO` with **zero writes** (verified in
-the emulator: 2 reads, 0 writes, line unchanged). If that prints
-`checks passed` and `NOTHING TO DO`, the CP line is reachable through the
-helper and matches the pinned stock image, and nothing was written. If it
-refuses, the address, the image, or the CP read path is wrong; stop.
+checks the guards, and reports `NOTHING TO DO` with **zero CP writes**. The
+emulator harness runs exactly this as its first scenario against the built
+library: 2 reads, 0 `sen_dma_transfer` writes, no pass 2, no undo, line
+unchanged. (`dmm_alloc`/`dmm_free` are opaque imports and are not modeled; they
+are the same allocator the kit's established read-only levels use.) If it prints
+`checks passed` and `NOTHING TO DO`, the CP line is reachable through the helper
+and matches the pinned stock image, and nothing was written. If it refuses, the
+address, the image, or the CP read path is wrong; stop.
 
 Then the write-observe-restore probe, on stills, idle, not bursting. A no-op
 probe (write the stock bytes, read the stock bytes back) cannot tell a landed
@@ -129,12 +136,39 @@ apply and undo.
 
 ## The trial, after the probe
 
-1. Level 32 apply (`--level 32 --design burst15_c2_v1`) on the pinned library.
+1. Level 32 apply (`--level 32 --design burst15_c2_v1`) on the pinned library,
+   from a body that has rested and is not warm from earlier use (see below).
 2. One Hi+, electronic, APS-C, compressed-RAW burst, measured with
    `burst/measure.py` against the 9.994 fps stock baseline.
 3. Level 33 undo, or a cold boot. **Do not cold-boot between apply and
    measurement:** the patch is volatile and a cold boot reloads the unpatched
-   image.
+   image. If the camera powers off for any reason, treat the run as void and
+   start again from a cool body.
+
+## Heat, and what a shutdown does to the patch
+
+A community report from the official ArcaneLantern Discord (November 2026,
+unverified by us) measured an A7C II running open-gate **5.7K at 300 Mbps**:
+43 minutes before a thermal power-off at 31 °C ambient with a rear fan at full
+speed, then 32, 27 and 18 minutes on successive runs with only 5-minute breaks.
+It recorded 99.02 GB with no dropped frames, even into the thermal cutoff.
+
+Two things follow, and one does not:
+
+- **That is sustained 5.7K video, not our trial.** An hour of 300 Mbps encoding
+  is a far heavier and longer load than one short APS-C still burst. It does not
+  predict the still-burst result in either direction.
+- **Five minutes is not a cooldown after sustained load.** The 43 → 32 → 27 → 18
+  derating shows the body carries heat between runs. Start the trial from a body
+  that has rested, not one that just recorded.
+- **A thermal power-off is a cold boot, and the patch is volatile.** A shutdown
+  mid-trial silently reloads the stock image, so the camera would go back to
+  9.994 fps with no error. Any power-off means: let it cool, re-apply, and start
+  the measurement again. Never compare a "patched" run that may have shut down.
+
+For the trial: set Auto Power OFF Temp to **High** if the menu offers it, keep
+the burst short, undo afterwards, and stop at the first overheat warning rather
+than letting it cut off.
 
 ## Unknowns, stated as unknowns
 
@@ -149,6 +183,9 @@ apply and undo.
 - **Physical cadence.** The readout terms and the replay limits in
   `burst/BURST15_PATCH.md` still stand; a nominal 66 ms request is not 15 fps.
 - **Cold-boot recovery of a still-capture change** on a real body is untested.
+- **Heat under sustained stills.** No measurement of the body's temperature or
+  runtime at 15 fps stills exists. The Discord figures are for 5.7K video; they
+  bound nothing here.
 
 Nothing in this directory writes to a camera. The design is not deployable
 until the trial above produces measured evidence.

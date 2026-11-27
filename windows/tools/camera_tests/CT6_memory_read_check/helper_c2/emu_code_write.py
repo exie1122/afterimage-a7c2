@@ -8,10 +8,12 @@ libsencore imports, models the syscalls the helper makes (open/write/close, /dev
 coprocessor line through sen_dma_transfer. It is not a substitute for the full emulator, which is why the design still says
 "deployable": false.
 
-It runs five scenarios against the real built libraries:
+It runs six scenarios against the real built libraries:
+  - put back on a stock line (the read-only first contact): reads and checks the
+    guards, reports NOTHING TO DO, and writes nothing;
   - apply on a stock line: reads first, writes exactly one line, only the two site bytes change, reports DONE;
   - apply again: NOTHING TO DO, no write;
-  - put back: one line write, the line is stock again byte for byte;
+  - put back a patched line: one line write, the line is stock again byte for byte;
   - a drifted guard byte beside the site: every write is refused;
   - a write that lands but reports failure: the helper rolls the line back to stock.
 
@@ -150,7 +152,9 @@ def run(lib, model, ctor_count=1):
             ret = 0
         else:
             d, src, dst, n = x(UC_ARM64_REG_X0), x(UC_ARM64_REG_X1), x(UC_ARM64_REG_X2), x(UC_ARM64_REG_X3)
-            if d not in (0, 1) or n != 64 or (src if d == 0 else dst) & 63 or (dst if d == 0 else src) & 63:
+            cp_addr = src if d == 0 else dst
+            if (d not in (0, 1) or n != 64 or cp_addr & 63 or (dst if d == 0 else src) & 63
+                    or not (CP_LO <= cp_addr and cp_addr + n <= CP_HI)):
                 model.bad = "transfer dir %d src %#x dst %#x size %d" % (d, src, dst, n)
                 ret = 1
             elif d == 0:
@@ -216,6 +220,17 @@ def main():
     def run_model(lib, cp, allowed, **kw):
         m = run(lib, Model(cp, allowed, **kw))
         return m, m.out.decode("utf8", "replace")
+
+    # 0. put back on a stock line: reads and guards only, no write anywhere
+    cp0, allowed0 = fresh()
+    m0, text0 = run_model(sys.argv[2], cp0, allowed0)
+    ok(m0.bad is None, "level 33 on stock made no illegal transfer (%s)" % m0.bad)
+    ok("checks passed: the bytes beside the sites are as expected" in text0, "level 33 on stock checked the guards")
+    ok("NOTHING TO DO: every site already holds the target bytes" in text0, "level 33 on stock reported NOTHING TO DO")
+    ok(m0.reads >= 1, "level 33 on stock read the line (reads=%d)" % m0.reads)
+    ok(m0.writes == 0, "level 33 on stock made no write")
+    ok("pass 2" not in text0 and "undo:" not in text0, "level 33 on stock never reached pass 2 or undo")
+    ok(all(cp0[addr + i] == line[i] for i in range(64)), "level 33 on stock left the line unchanged")
 
     # 1. apply on a stock line
     cp, allowed = fresh()
