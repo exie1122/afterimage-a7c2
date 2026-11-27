@@ -1,0 +1,56 @@
+{
+  "design": "burst15_c2_v1",
+  "build": "a7c2_201",
+  "body": "ILCE-7CM2",
+  "firmware": "2.01",
+  "title": "Force the still-burst interval selector's fps input to 15 in the capture processor",
+  "kind": "cp_code_patch",
+  "artifact": "cpapp-b.bin",
+  "artifact_sha256": "f5a477588698ef965748903b8959a39ce4f59ffd4aee4d4234ef1670f56a1428",
+  "patch": {
+    "virtual_address": "0x4a0340",
+    "file_offset": "0x398340",
+    "old": "0978",
+    "new": "0f21",
+    "old_instruction": "ldrb r1, [r1]",
+    "new_instruction": "movs r1, #15",
+    "note": "the selector then computes 1000/15 = 66 ms; the zero-byte fallback to 100 ms is bypassed"
+  },
+  "guards": [
+    {
+      "sha256": "f5a477588698ef965748903b8959a39ce4f59ffd4aee4d4234ef1670f56a1428",
+      "note": "only the pinned stock image is accepted"
+    },
+    {
+      "file_offset": "0x398340",
+      "bytes": "0978",
+      "note": "the stock fps load must be present before patching"
+    }
+  ],
+  "affected": {
+    "drive_selectors_that_reach_the_branch": [2, 4],
+    "drive_selector_confirmed_stock_hi_plus": 2,
+    "unaffected_drive_selectors": [0, 1],
+    "nominal_ms_stock": 100,
+    "nominal_ms_patched": 66,
+    "target_fps": 15
+  },
+  "evidence": {
+    "tool": "burst/verify_unlock.py",
+    "claim": "emulator only, against the pinned stock image",
+    "stock_nominal_ms": 100,
+    "patched_nominal_ms": 66,
+    "readout_aps_c_ms": 47.69921875,
+    "readout_full_frame_ms": 70.828125,
+    "note": "the APS-C readout term leaves about 19 ms to the ideal 66.67 ms period; full-frame readout already exceeds it"
+  },
+  "not_established": [
+    "physical 15 fps exposure cadence",
+    "sustained compressed-RAW completion at 15 fps",
+    "buffer lifetime under backpressure",
+    "card-write throughput",
+    "cold-boot recovery of a still-capture change"
+  ],
+  "deployable": false,
+  "deployment_blocker": "The movie kit's CP site generator rejects spans below 0xB11000, and its write levels target data records, CP RAM words and the AV image, not CP code. This site is CP code at 0x4a0340. Applying it needs a new CP code-write level, a fresh pinned library build, and a hardware trial. Do not wire this design into the open-gate apply pipeline."
+}
