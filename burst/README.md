@@ -58,20 +58,20 @@ The host replay can request a shorter interval inside the simulated scheduler. D
 
 ## The scheduler-rate patch site (emulator-verified, not a hardware unlock)
 
-The research audit left one concrete question open: where the firmware's 100 ms Hi+ period comes from. It comes from the capture processor's interval selector at CP virtual address `0x4a0340`. On the stock image that instruction is `ldrb r1, [r1]`, which loads a per-request fps byte; a zero byte falls through to 100 ms. The selector then computes `1000 / fps`. Replacing the load with `movs r1, #15` makes the same arithmetic request 66 ms whenever the Hi+ drive branch is taken.
+The research audit left one concrete question open: where the firmware's 100 ms Hi+ period comes from. It comes from the capture processor's interval selector at CP virtual address `0x4a0340`. On the stock image that instruction is `ldrb r1, [r1]`, which loads a per-request fps byte, and the selector computes `1000 / fps`. A zero byte skips the division and keeps the period that was preloaded before the site — 100 ms for electronic Hi+ on the path the audit fixture exercises. (The site's other entry path preloads 0, so a zero byte there leaves 0 rather than 100.) Replacing the load with `movs r1, #15` makes the division request 66 ms on both entry paths whenever the Hi+ drive branch is taken.
 
-`burst/unlock.py` holds the definition and a fail-closed checker: it accepts only the pinned stock image (SHA-256 `f5a4775…`) with `0978` at file offset `0x398340`, and changes exactly those two bytes. `burst/verify_unlock.py` reproduces the effect in the research harness:
+`burst/unlock.py` holds the definition and a fail-closed checker: it accepts only the pinned stock image (SHA-256 `f5a4775…`) with `0978` at file offset `0x398340`, changes exactly those two bytes, and accepts the result only under its own pinned digest (`c7750b7…`). `burst/verify_unlock.py` reproduces the effect in the research harness:
 
 ```sh
 ../sony-a7cii-research-15fps-audit/.venv/bin/python -B burst/verify_unlock.py ../sony-a7cii-research-15fps-audit
 ```
 
-Against the pinned image it reports 100 ms → 66 ms for drive selectors 2 and 4, and 100 ms unchanged for selectors 0 and 1.
+Against the pinned image it reports 100 ms → 66 ms for drive selectors 2 and 4, and 100 ms unchanged for selectors 0 and 1. It also runs the audit's full timer stage at an fps=15 request on the patched image; every assertion passes and the result is identical to stock (timer period, extension, CA report and write set).
 
 **What this is not.** It is not a physical 15 fps unlock and it is not deployable yet.
 
 - It changes the *nominal request* only. The audit's timer replay still returns 77 ms at 20 ms of elapsed work and 107 ms at 50 ms, even with the 66 ms request.
-- The APS-C readout term is 47.699 ms, leaving about 19 ms to the ideal 66.67 ms period. Full-frame readout is 70.828 ms, already above 66 ms, so the same patch cannot produce 15 fps full frame.
+- The APS-C readout term is 47.699 ms, leaving about 19 ms to the ideal 66.67 ms period. Full-frame readout is 70.828 ms, already above 66 ms, so the same patch cannot produce 15 fps full frame; the verifier's full timer stage stores 66.199 ms for APS-C but 89.328 ms for full frame at an fps=15 request.
 - Compressor completion, buffer lifetime under backpressure and card throughput are unmeasured. A scheduler request is necessary but not sufficient.
 - The movie kit's CP site generator rejects spans below `0xB11000`, and its write levels target data records, CP RAM words and the AV image, not CP code. This site is CP code, so applying it needs a new CP code-write level, a pinned library build and a hardware trial. The design record at `burst/designs/burst15_c2_v1.json` is marked `"deployable": false` and must not be wired into the open-gate apply pipeline.
 

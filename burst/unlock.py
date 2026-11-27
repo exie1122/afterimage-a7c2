@@ -4,10 +4,12 @@ Scope
 -----
 This module describes exactly one two-byte change in the capture processor's
 interval selector. On the stock image the selector loads a per-request fps
-byte and computes ``1000 / fps``; a zero byte falls through to the drive's
-nominal period (100 ms for electronic Hi+). Replacing that load with
-``movs r1, #15`` makes the same arithmetic yield 66 ms whenever the Hi+ drive
-branch is taken.
+byte and computes ``1000 / fps``. A zero byte skips the division and keeps the
+period that was preloaded before the site: 100 ms for electronic Hi+ on the
+path the audit fixture exercises. (The site's other entry path preloads 0, so
+a zero byte there leaves 0 rather than 100.) Replacing the load with
+``movs r1, #15`` makes the division yield 66 ms on both entry paths whenever
+the Hi+ drive branch is taken.
 
 What the evidence supports
 --------------------------
@@ -43,6 +45,9 @@ FIRMWARE = "2.01"
 # SHA-256 of the pinned stock cpapp-b.bin, the same digest the research audit uses.
 CP_SHA256 = "f5a477588698ef965748903b8959a39ce4f59ffd4aee4d4234ef1670f56a1428"
 
+# SHA-256 of that same image with this exact two-byte patch applied.
+PATCHED_SHA256 = "c7750b75208412316cb401c95ac198bec8d83452bf44041109ff2c33b4f84a54"
+
 # CP virtual addresses map to file offsets by subtracting the image base.
 CP_BASE = 0x108000
 
@@ -54,6 +59,7 @@ NEW_BYTES = bytes.fromhex("0f21")
 OLD_INSTRUCTION = "ldrb r1, [r1]"
 NEW_INSTRUCTION = "movs r1, #15"
 
+STOCK_NOMINAL_MS = 100
 TARGET_FPS = 15
 TARGET_NOMINAL_MS = 1000 // TARGET_FPS  # 66
 
@@ -84,12 +90,13 @@ def verify_stock(image: bytes) -> None:
 
 
 def verify_patched(image: bytes) -> None:
-    """Accept only an image that already carries this exact patch."""
+    """Accept only the pinned image with this exact patch applied."""
     if len(image) < PATCH_OFFSET + len(NEW_BYTES):
         raise StockImageError("image is shorter than the patch site")
     digest = hashlib.sha256(image).hexdigest()
-    if digest == CP_SHA256:
-        raise StockImageError("image is still the unpatched stock image")
+    if digest != PATCHED_SHA256:
+        raise StockImageError(
+            f"image SHA-256 is {digest}, expected the patched image {PATCHED_SHA256}")
     found = image[PATCH_OFFSET:PATCH_OFFSET + len(NEW_BYTES)]
     if found != NEW_BYTES:
         raise StockImageError(
@@ -116,7 +123,7 @@ def describe() -> str:
         f"  patch        {PATCH_VADDR:#x} (file {PATCH_OFFSET:#x}): "
         f"{OLD_BYTES.hex()} -> {NEW_BYTES.hex()}",
         f"  meaning      {OLD_INSTRUCTION}  ->  {NEW_INSTRUCTION}",
-        f"  effect       Hi+ nominal request {1000 // 10} ms -> {TARGET_NOMINAL_MS} ms "
+        f"  effect       Hi+ nominal request {STOCK_NOMINAL_MS} ms -> {TARGET_NOMINAL_MS} ms "
         f"({TARGET_FPS} fps request)",
         f"  drive        branches {FPS_BRANCH_DRIVES} change; {UNAFFECTED_DRIVES} do not",
         f"  readout      APS-C {READOUT_APS_C_MS:.3f} ms, full frame "

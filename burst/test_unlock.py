@@ -1,3 +1,4 @@
+import hashlib
 import os
 from pathlib import Path
 import unittest
@@ -25,6 +26,7 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(len(unlock.OLD_BYTES), len(unlock.NEW_BYTES))
         self.assertEqual(unlock.TARGET_NOMINAL_MS, 66)
         self.assertEqual(1000 // unlock.TARGET_FPS, unlock.TARGET_NOMINAL_MS)
+        self.assertEqual(unlock.STOCK_NOMINAL_MS, 100)
 
     def test_describe_names_the_site_and_limits(self):
         text = unlock.describe()
@@ -48,6 +50,7 @@ class PinnedImageTests(unittest.TestCase):
         self.assertEqual(changed, [unlock.PATCH_OFFSET, unlock.PATCH_OFFSET + 1])
         self.assertEqual(patched[unlock.PATCH_OFFSET:unlock.PATCH_OFFSET + 2],
                          unlock.NEW_BYTES)
+        self.assertEqual(hashlib.sha256(patched).hexdigest(), unlock.PATCHED_SHA256)
         unlock.verify_patched(patched)
 
     def test_patch_is_fail_closed(self):
@@ -66,6 +69,14 @@ class PinnedImageTests(unittest.TestCase):
         # A truncated image is rejected.
         with self.assertRaises(unlock.StockImageError):
             unlock.patch_image(self.image[:unlock.PATCH_OFFSET])
+        # A patched image with any other byte changed is not the pinned patched image.
+        tampered_patched = bytearray(patched)
+        tampered_patched[-1] ^= 0xFF
+        with self.assertRaises(unlock.StockImageError):
+            unlock.verify_patched(bytes(tampered_patched))
+        # A truncated patched image is rejected.
+        with self.assertRaises(unlock.StockImageError):
+            unlock.verify_patched(patched[:unlock.PATCH_OFFSET])
 
 
 if __name__ == "__main__":

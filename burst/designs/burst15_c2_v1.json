@@ -14,7 +14,7 @@
     "new": "0f21",
     "old_instruction": "ldrb r1, [r1]",
     "new_instruction": "movs r1, #15",
-    "note": "the selector then computes 1000/15 = 66 ms; the zero-byte fallback to 100 ms is bypassed"
+    "note": "both entry paths reach this load; the selector then computes 1000/15 = 66 ms, and the path the fixture exercises would otherwise keep its preloaded 100 ms default"
   },
   "guards": [
     {
@@ -25,6 +25,10 @@
       "file_offset": "0x398340",
       "bytes": "0978",
       "note": "the stock fps load must be present before patching"
+    },
+    {
+      "sha256": "c7750b75208412316cb401c95ac198bec8d83452bf44041109ff2c33b4f84a54",
+      "note": "the only accepted patched image is the pinned stock image with these two bytes changed"
     }
   ],
   "affected": {
@@ -42,6 +46,12 @@
     "patched_nominal_ms": 66,
     "readout_aps_c_ms": 47.69921875,
     "readout_full_frame_ms": 70.828125,
+    "patched_sha256": "c7750b75208412316cb401c95ac198bec8d83452bf44041109ff2c33b4f84a54",
+    "full_timer_stage": "at fps=15 the audit's scheduler() passes every assertion on the patched image and is result-identical to stock (timer period, extension, CA report, write set)",
+    "timer_ms_at_fps15_elapsed10": {
+      "aps_c": "66.199",
+      "full_frame": "89.328"
+    },
     "note": "the APS-C readout term leaves about 19 ms to the ideal 66.67 ms period; full-frame readout already exceeds it"
   },
   "not_established": [

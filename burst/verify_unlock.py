@@ -59,6 +59,10 @@ def main():
                            (arm.UC_ARM_REG_R11, A.STATE + 0x69C)):
             cpu.reg_write(reg, value)
         A.run(cpu, 0x4A9C46, 0x4A8E72)
+        mode, = A.words(cpu, A.STATE + 0x694)
+        read_q8 = A.half(cpu, A.STATE + 0x800)
+        assert (mode, read_q8) == ((0xA030, 12211) if crop else (0xA000, 18132))
+        assert A.words(cpu, A.STATE + 0xBB4) == (0,)
         return A.words(cpu, A.STATE + 0x9C0)[0]
 
     print("ILCE-7CM2 2.01 patch %#x: %s -> %s (%s -> %s)" % (
@@ -85,6 +89,18 @@ def main():
             for fps in (0, 15):
                 row = next(r for r in rows if r[:3] == (crop, drive, fps))
                 assert row[3] == row[4] == 100, row
+
+    # The audit's full timer stage still passes on the patched image. At an
+    # fps=15 request its nominal assertion holds, so run it for both crops and
+    # compare every stage (timer period, extension, CA report, write set).
+    for crop in (1, 0):
+        stock_full, stock_writes = A.scheduler(image, regional_profile, crop, 15, 10, 0)
+        patched_full, patched_writes = A.scheduler(modified, regional_profile, crop, 15, 10, 0)
+        assert stock_full == patched_full, (stock_full, patched_full)
+        assert stock_writes == patched_writes
+        assert patched_full[0] == unlock.TARGET_NOMINAL_MS
+        print(f"crop {crop}: full timer stage identical to stock at fps=15 "
+              f"(nominal {patched_full[0]} ms, timer {patched_full[1] / 256:.3f} ms)")
     print()
     print("Verified: Hi+ drive selectors request 66 ms after the patch; "
           "the other drive branches stay at 100 ms.")
