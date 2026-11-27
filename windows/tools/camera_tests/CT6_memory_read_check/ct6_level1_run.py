@@ -765,10 +765,13 @@ def check_result(data):
     if LEVEL == 34:
         head = re.search(rb"^== level 34: inspect the code line of (\S+) \(read only\)$", data, re.M)
         part = data[head.start():] if head else b""
-        verdict = re.search(rb"^VERDICT: (STOCK|CHANGED|OTHER|MIXED|REFUSED)$", data, re.M)
-        site_rows = re.findall(rb"^site (0x[0-9a-f]{8}): holds (the stock bytes|the new bytes|neither the stock nor the new bytes)$", data, re.M)
+        verdict_lines = re.findall(rb"^VERDICT\b.*$", part, re.M)
+        verdict = None
+        if len(verdict_lines) == 1:
+            verdict = re.fullmatch(rb"VERDICT: (STOCK|CHANGED|OTHER|MIXED|REFUSED)", verdict_lines[0])
+        site_rows = re.findall(rb"^site (0x[0-9a-f]{8}): holds (the stock bytes|the new bytes|neither the stock nor the new bytes)$", part, re.M)
         f = {"design": head.group(1).decode() if head else None,
-             "verdict": verdict.group(1).decode() if verdict else None,
+             "verdict": verdict.group(1).decode() if verdict else None, "verdict_count": len(verdict_lines),
              "sites": [a.decode() for a, _ in site_rows],
              "states": [b.decode() for _, b in site_rows],
              "checks_passed": b"\nchecks passed: the bytes beside the site are as expected\n" in part,
@@ -1252,8 +1255,8 @@ def body_run(session, camera, lib):
             session.say("Level 34 (inspect, %s): STOCK at 0x%08x. Guard passed, one site, read only, buffer released. Nothing was written."
                         % (f["design"], CODE_SITE))
         else:
-            session.say("STOP: level 34 did NOT confirm the stock line. verdict %s; design %s; guard %s; sites %s %s; read-only %s; released %d; failed %s; complete %s%s"
-                        % (f["verdict"], f["design"], "passed" if f["checks_passed"] else "NOT passed",
+            session.say("STOP: level 34 did NOT confirm the stock line. verdict %s (%d verdict lines); design %s; guard %s; sites %s %s; read-only %s; released %d; failed %s; complete %s%s"
+                        % (f["verdict"], f["verdict_count"], f["design"], "passed" if f["checks_passed"] else "NOT passed",
                            f["sites"] or "none", f["states"] or "", "yes" if f["read_only"] else "NO", f["released"],
                            "yes" if f["failed"] else "no", "yes" if facts["complete"] else "NO",
                            "; reported: " + "; ".join(f["problems"]) if f["problems"] else ""))
@@ -1431,6 +1434,11 @@ def body_remove_only(session, camera, lib):
 
 # ------------------------------------------------------------ simulated camera
 
+def finish_canned_result(body):
+    prefix = body + b"== done, bytes written before this line: "
+    return prefix + b"%d\n" % len(prefix)
+
+
 def canned_result():
     """A result in the helper's format, for a simulated camera without the emulator."""
     out = b"readcheck 1 level %d\neuid 0\n== file /proc/version\nLinux (simulated)\n\n== end 18 bytes\n" % LEVEL
@@ -1441,8 +1449,7 @@ def canned_result():
                 b"VERDICT: STOCK\n"
                 b"READ ONLY: no byte was written\n"
                 b"buffer released\n") % CODE_SITE
-    lead = b"== done, bytes written before this line: "
-    return out + lead + b"%d\n" % (len(out) + len(lead))
+    return finish_canned_result(out)
 
 
 def run_helper(data):
@@ -1675,20 +1682,28 @@ def selftest(lib):
     check(LIB_PATH.decode() not in sim.fs and r["library_on_camera_after"] is False and sim.loads == 1, "normal run: loaded once, library gone and confirmed gone")
     check(r["result"]["header_ok"] and r["result"]["complete"] and r["result"]["euid"] == 0, "normal run: result fetched and well-formed (%s helper)" % sim.how)
     if LEVEL == 34:
-        good = check_result(canned_result())["level34"]
+        report = canned_result()
+        body = report.rsplit(b"== done, bytes written before this line:", 1)[0]
+        good = check_result(report)["level34"]
         check(good["passed"] and good["verdict"] == "STOCK" and good["sites"] == ["0x%08x" % CODE_SITE],
               "level 34: a valid stock report passes")
         cases = {
-            "a wrong design": canned_result().replace(b"burst15_c2_v1", b"something_else", 1),
-            "a failed guard": canned_result().replace(b"checks passed:", b"!! not passed:", 1),
-            "a truncated report": canned_result().rsplit(b"== done, bytes written before this line:", 1)[0],
-            "a changed line": canned_result().replace(b"holds the stock bytes", b"holds the new bytes").replace(b"VERDICT: STOCK", b"VERDICT: CHANGED"),
-            "a foreign site": canned_result().replace(b"holds the stock bytes", b"holds neither the stock nor the new bytes").replace(b"VERDICT: STOCK", b"VERDICT: OTHER"),
-            "a refusal": canned_result().replace(b"VERDICT: STOCK", b"VERDICT: REFUSED"),
-            "no read-only marker": canned_result().replace(b"READ ONLY: no byte was written\n", b""),
+            "a wrong design": body.replace(b"burst15_c2_v1", b"something_else", 1),
+            "a failed guard": body.replace(b"checks passed:", b"!! not passed:", 1),
+            "a changed line": body.replace(b"holds the stock bytes", b"holds the new bytes").replace(b"VERDICT: STOCK", b"VERDICT: CHANGED"),
+            "a foreign site": body.replace(b"holds the stock bytes", b"holds neither the stock nor the new bytes").replace(b"VERDICT: STOCK", b"VERDICT: OTHER"),
+            "a refusal": body.replace(b"VERDICT: STOCK", b"VERDICT: REFUSED"),
+            "stock followed by refusal": body + b"VERDICT: REFUSED\n",
+            "refusal followed by stock": body.replace(b"VERDICT: STOCK", b"VERDICT: REFUSED\nVERDICT: STOCK"),
+            "duplicate stock verdicts": body + b"VERDICT: STOCK\n",
+            "an extra malformed verdict": body + b"VERDICT: UNKNOWN\n",
+            "a verdict only before the inspection": body.replace(b"VERDICT: STOCK\n", b"").replace(b"== level 34:", b"VERDICT: STOCK\n== level 34:"),
+            "no read-only marker": body.replace(b"READ ONLY: no byte was written\n", b""),
         }
         for what, text in cases.items():
-            check(not check_result(text)["level34"]["passed"], "level 34: %s does not pass" % what)
+            facts = check_result(finish_canned_result(text))
+            check(facts["complete"] and not facts["level34"]["passed"], "level 34: %s does not pass" % what)
+        check(not check_result(body)["level34"]["passed"], "level 34: a truncated report does not pass")
         class _Bad:
             results = {"ct6": {"result": {"level34": {"passed": False}}}}
         class _Good:
