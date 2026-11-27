@@ -53,7 +53,10 @@ def plt_symbols(elf):
 def exec_sections(elf):
     for sec in elf.iter_sections():
         if sec["sh_type"] == "SHT_PROGBITS" and sec["sh_flags"] & 0x4:
-            yield sec["sh_addr"], sec.data()
+            yield sec.name, sec["sh_addr"], sec.data()
+
+
+CF = {"b", "bl", "br", "blr", "ret", "cbz", "cbnz", "tbz", "tbnz"}
 
 
 def register_name(md, ins, index):
@@ -63,6 +66,7 @@ def register_name(md, ins, index):
 
 
 def call_sites(lib):
+    """(call sites, indirect branches outside .plt). The latter must be empty for a certifiable build."""
     with open(lib, "rb") as f:
         elf = ELFFile(f)
         plts = {a: n for a, n in plt_symbols(elf).items() if n == SYMBOL}
@@ -70,10 +74,15 @@ def call_sites(lib):
             raise SystemExit("%s has no PLT entry for %s" % (lib.name, SYMBOL))
         md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
         md.detail = True
-        sites = []
-        for addr, data in exec_sections(elf):
+        sites, indirect = [], []
+        for secname, addr, data in exec_sections(elf):
             insns = list(md.disasm(data, addr))
+            if sum(i.size for i in insns) != len(data):
+                raise SystemExit("%s: %s did not disassemble completely; refusing to certify"
+                                 % (lib.name, secname))
             for i, ins in enumerate(insns):
+                if not secname.startswith(".plt") and ins.mnemonic in ("br", "blr"):
+                    indirect.append((ins.address, ins.mnemonic))
                 if ins.mnemonic not in ("bl", "b"):
                     continue
                 if not ins.operands or ins.operands[0].type != ARM64_OP_IMM:
@@ -82,6 +91,8 @@ def call_sites(lib):
                     continue
                 value = None
                 for back in reversed(insns[max(0, i - 12):i]):
+                    if back.mnemonic in CF:
+                        break                       # do not cross a control-flow boundary
                     if back.mnemonic not in ("mov", "movz", "movn", "orr"):
                         continue
                     reg = register_name(md, back, 0)
@@ -95,7 +106,7 @@ def call_sites(lib):
                         value = 0
                         break
                 sites.append((ins.address, value))
-        return sites
+        return sites, indirect
 
 
 def main():
@@ -107,7 +118,10 @@ def main():
     if len(args) != 1:
         raise SystemExit("usage: check_no_cp_write.py [--expect read|write] <library.so>")
     lib = Path(args[0])
-    sites = call_sites(lib)
+    sites, indirect = call_sites(lib)
+    if indirect:
+        raise SystemExit("FAIL: %s has indirect branches outside .plt at %s; refusing to certify"
+                         % (lib.name, ", ".join("%#x %s" % p for p in indirect)))
     if not sites:
         raise SystemExit("%s: no call to %s found; the scan is wrong" % (lib.name, SYMBOL))
     for addr, value in sites:
@@ -115,6 +129,10 @@ def main():
     if any(v is None for _, v in sites):
         raise SystemExit("FAIL: at least one call site's direction could not be resolved")
     values = {v for _, v in sites}
+    expected_calls = 1 if expect == "read" else 2
+    if len(sites) != expected_calls:
+        raise SystemExit("FAIL: %s has %d %s call sites, expected %d"
+                         % (lib.name, len(sites), SYMBOL, expected_calls))
     if expect == "read":
         if values != {0}:
             raise SystemExit("FAIL: %s asks for directions %r, but a read-only build may only use 0"

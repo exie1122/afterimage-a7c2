@@ -38,6 +38,7 @@ struct fake {
     u64 base;
     int reads;
     int fail_read;
+    int next_differs;       /* if nonzero, every read after the first changes a guard byte */
     int stray;
 };
 
@@ -48,6 +49,7 @@ static int f_read(void *p, u64 addr, u8 out[CW_LINE])
     if (f->fail_read) return 1;
     if (addr < f->base || addr + CW_LINE > f->base + MEM_LEN || (addr & 63)) { f->stray++; return 1; }
     memcpy(out, f->mem + (addr - f->base), CW_LINE);
+    if (f->next_differs && f->reads > 1) out[10] ^= 0x5a;   /* a second read would fail the guard */
     return 0;
 }
 
@@ -75,7 +77,7 @@ int main(void)
     setup(&f); io.ctx = &f;
     ok(cw_inspect(&io, code_sites, 1, state, report_ignore, 0) == CW_INSPECTED, "a stock line is inspected");
     ok(state[0] == CW_ST_STOCK, "a stock line is classified stock");
-    ok(f.reads == 2, "a stock inspect reads the line twice (guard, then state)");
+    ok(f.reads == 1, "a stock inspect reads the line exactly once (guard and state share one sample)");
     ok(f.stray == 0, "every read was a 64-byte line inside the model");
 
     /* changed */
@@ -90,7 +92,7 @@ int main(void)
     f.mem[(SITE & ~63UL) - f.base + 10] ^= 0x5a;
     io.ctx = &f;
     ok(cw_inspect(&io, code_sites, 1, state, report_ignore, 0) == CW_REFUSED, "a drifted guard byte is refused");
-    ok(f.reads == 1, "a drift is caught on the first read");
+    ok(f.reads == 1, "a drift is caught on the single read");
 
     /* foreign site bytes */
     setup(&f);
@@ -98,6 +100,14 @@ int main(void)
     io.ctx = &f;
     ok(cw_inspect(&io, code_sites, 1, state, report_ignore, 0) == CW_INSPECTED, "a foreign site is still reported");
     ok(state[0] == CW_ST_OTHER, "a foreign site is classified other");
+
+    /* split sample: a second read would return a different line; cw_inspect must not make one */
+    setup(&f);
+    f.next_differs = 1;                                  /* if read again, the guard bytes change */
+    io.ctx = &f;
+    ok(cw_inspect(&io, code_sites, 1, state, report_ignore, 0) == CW_INSPECTED, "a single sample is classified");
+    ok(state[0] == CW_ST_STOCK, "the single sample is stock");
+    ok(f.reads == 1, "no second sample is taken after the guard");
 
     /* read failure */
     setup(&f); f.fail_read = 1; io.ctx = &f;

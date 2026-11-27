@@ -313,14 +313,19 @@ class ReadOnlyBuildTests(unittest.TestCase):
             import capstone  # noqa: F401
             import elftools  # noqa: F401
         except ImportError:
-            self.skipTest("capstone and pyelftools are not installed")
+            if os.environ.get("BURST15_STRICT_ELF_CHECK") == "1":
+                self.fail("capstone and pyelftools are required for the release safety check")
+            self.skipTest("capstone and pyelftools are not installed (set BURST15_STRICT_ELF_CHECK=1 to fail instead)")
         if not self.LIB.is_file():
             self.skipTest("the level 34 library is not present")
         import importlib.util
         spec = importlib.util.spec_from_file_location("check_no_cp_write", self.CHECKER)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        values = {v for _, v in module.call_sites(self.LIB)}
+        sites, indirect = module.call_sites(self.LIB)
+        self.assertEqual(indirect, [], "level 34 has an indirect branch outside .plt")
+        self.assertEqual(len(sites), 1, "level 34 has more than one sen_dma_transfer call")
+        values = {v for _, v in sites}
         self.assertEqual(values, {0}, "level 34 asks for a CP write: %r" % sorted(values))
 
 

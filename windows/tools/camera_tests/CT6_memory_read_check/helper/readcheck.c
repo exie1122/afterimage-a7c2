@@ -3084,7 +3084,7 @@ static void level32(void)
     puts_("== level "); putnum(LEVEL); puts_(": " VERB " the code line of " CODE_DESIGN "\n");
     l32_phys = cam_dmm_alloc(CP_PAGE, &handle);
     if (!l32_phys) { puts_("!! buffer allocation failed; nothing is written\n"); return; }
-    if ((l32_phys & 0x3f) || l32_phys < RAM_LO || l32_phys + CP_PAGE > RAM_HI) {
+    if ((l32_phys & 0x3f) || l32_phys < RAM_LO || l32_phys > RAM_HI - CP_PAGE) {
         puts_("!! buffer address is not 64-byte aligned inside system RAM; nothing is written\n");
         cam_dmm_free(handle);
         return;
@@ -3142,17 +3142,18 @@ static void level34(void)
     u32 handle = 0;
     puts_("== level 34: inspect the code line of " CODE_DESIGN " (read only)\n");
     l32_phys = cam_dmm_alloc(CP_PAGE, &handle);
-    if (!l32_phys) { puts_("!! buffer allocation failed; nothing is written\n"); return; }
-    if ((l32_phys & 0x3f) || l32_phys < RAM_LO || l32_phys + CP_PAGE > RAM_HI) {
+    if (!l32_phys) { puts_("!! buffer allocation failed; nothing is written\n"); puts_("INSPECTION FAILED: no buffer\nVERDICT: REFUSED\n"); return; }
+    if ((l32_phys & 0x3f) || l32_phys < RAM_LO || l32_phys > RAM_HI - CP_PAGE) {
         puts_("!! buffer address is not 64-byte aligned inside system RAM; nothing is written\n");
+        puts_("INSPECTION FAILED: buffer address outside system RAM\nVERDICT: REFUSED\n");
         cam_dmm_free(handle);
         return;
     }
     i64 fd = sys_open(TEST_ROOT "/dev/mem", F_RDWR_SYNC, 0);
-    if (fd < 0) { puts_("!! /dev/mem open failed "); putnum(fd); puts_("; nothing is written\n"); cam_dmm_free(handle); return; }
+    if (fd < 0) { puts_("!! /dev/mem open failed "); putnum(fd); puts_("; nothing is written\n"); puts_("INSPECTION FAILED: /dev/mem\nVERDICT: REFUSED\n"); cam_dmm_free(handle); return; }
     u64 lead = l32_phys & 0xfff, maplen = (lead + CP_PAGE + 0xfff) & ~0xfffUL;
     i64 m = sys_mmap_rw((int)fd, maplen, l32_phys - lead);            /* the helper's own buffer, nothing else */
-    if (m == -1) { puts_("!! mmap of the buffer failed; nothing is written\n"); sys_close((int)fd); cam_dmm_free(handle); return; }
+    if (m == -1) { puts_("!! mmap of the buffer failed; nothing is written\n"); puts_("INSPECTION FAILED: mmap\nVERDICT: REFUSED\n"); sys_close((int)fd); cam_dmm_free(handle); return; }
     l32_buf = (u8 *)m + lead;
 
     int state[N_SITES];
@@ -3161,13 +3162,22 @@ static void level34(void)
     io.ctx = 0;
     enum cw_verdict v = cw_inspect(&io, sites, (u32)N_SITES, state, cw_inspect_report, 0);
     if (v == CW_INSPECTED) {
+        u32 n_stock = 0, n_changed = 0, n_other = 0;
         for (u32 i = 0; i < (u32)N_SITES; i++) {
             cw_x32("site", (u32)sites[i].address); puts_(": ");
-            if (state[i] == CW_ST_STOCK) puts_("holds the stock bytes\n");
-            else if (state[i] == CW_ST_CHANGED) puts_("holds the new bytes\n");
-            else if (state[i] == CW_ST_READFAIL) puts_("!! could not be read; nothing is written\n");
-            else puts_("holds neither the stock nor the new bytes; nothing is written\n");
+            if (state[i] == CW_ST_STOCK) { puts_("holds the stock bytes\n"); n_stock++; }
+            else if (state[i] == CW_ST_CHANGED) { puts_("holds the new bytes\n"); n_changed++; }
+            else if (state[i] == CW_ST_READFAIL) { puts_("!! could not be read\n"); n_other++; }
+            else { puts_("holds neither the stock nor the new bytes\n"); n_other++; }
         }
+        if (n_other) puts_("VERDICT: OTHER\n");
+        else if (n_changed && !n_stock) puts_("VERDICT: CHANGED\n");
+        else if (n_stock && !n_changed) puts_("VERDICT: STOCK\n");
+        else puts_("VERDICT: MIXED\n");
+        puts_("READ ONLY: no byte was written\n");
+    } else {
+        puts_(v == CW_BAD_TABLE ? "INSPECTION FAILED: bad site table\n" : "INSPECTION FAILED: refused before a complete read\n");
+        puts_("VERDICT: REFUSED\n");
         puts_("READ ONLY: no byte was written\n");
     }
 

@@ -69,6 +69,7 @@ class Model:
         self.out = bytearray()
         self.reads = 0
         self.writes = 0
+        self.attempts = 0          # every direction-1 request, before validation
         self.fail_writes = fail_writes   # apply the write, then report failure
         self.bad = None
         self.fds = 3
@@ -156,6 +157,8 @@ def run(lib, model, ctor_count=1):
         else:
             d, src, dst, n = x(UC_ARM64_REG_X0), x(UC_ARM64_REG_X1), x(UC_ARM64_REG_X2), x(UC_ARM64_REG_X3)
             cp_addr = src if d == 0 else dst
+            if d == 1:
+                model.attempts += 1
             if (d not in (0, 1) or n != 64 or cp_addr & 63 or (dst if d == 0 else src) & 63
                     or not (CP_LO <= cp_addr and cp_addr + n <= CP_HI)):
                 model.bad = "transfer dir %d src %#x dst %#x size %d" % (d, src, dst, n)
@@ -232,8 +235,8 @@ def main():
     ok("checks passed: the bytes beside the site are as expected" in text3i, "level 34 guard check passed")
     ok("site 0x004a0340: holds the stock bytes" in text3i, "level 34 saw the stock bytes")
     ok("READ ONLY: no byte was written" in text3i, "level 34 reported read only")
-    ok(m3i.reads >= 2, "level 34 read the line (reads=%d)" % m3i.reads)
-    ok(m3i.writes == 0, "level 34 made no write")
+    ok(m3i.reads == 1, "level 34 read the line once (reads=%d)" % m3i.reads)
+    ok(m3i.writes == 0 and m3i.attempts == 0, "level 34 made no write and no write request")
     ok(all(cp3[addr + i] == line[i] for i in range(64)), "level 34 left the line unchanged")
 
     # 0b. the same build on a changed line still only reads
@@ -242,7 +245,7 @@ def main():
         cp3b[addr + i] = changed[i - off]
     m3c, text3c = run_model(sys.argv[3], cp3b, allowed3)
     ok("site 0x004a0340: holds the new bytes" in text3c, "level 34 saw the new bytes")
-    ok(m3c.writes == 0, "level 34 made no write on a changed line")
+    ok(m3c.writes == 0 and m3c.attempts == 0, "level 34 made no write request on a changed line")
 
     # 0c. put back on a stock line: reads and guards only, no write anywhere
     cp0, allowed0 = fresh()

@@ -431,6 +431,8 @@ DESIGN_LIBS = {"fhband_v1": {5: ("libJit_level5_fhband_v1.so", "982d2ea9d8916246
                               6: ("libJit_level6_fhs4080_v2.so", "8d0df2f806a34f3e499e98848ecf30aa6f5c445303d6439a6636fabdc4551608"),
                               8: ("libJit_level8_fhs4080_v2.so", "39716663b63dc83f4ce0a12f95a34f1b28fdbe04768e8aff771d9fb1e521f3f0")}}
 DESIGN = "og4k_data_v1"
+# level 34: the one CP code line this build inspects (burst15_c2_v1). The verdict must name it.
+CODE_SITE = 0x4A0340
 # the sensor register shadow a fhband_v1 level 8 copies out (0x1033c40, 0x440 bytes): (offset, register, value in mode 16, value in mode 2)
 SHADOW = ((0x3E, "0x01", 16, 2), (0x4E, "0x05", 4, 0), (0x72, "0x0e", 8, 0), (0x7A, "0x10", 41, 0), (0x9E, "0x19", 51, 59))
 # level 27 with hello_v2 (stage V5, modding/VCD_V5_PLAN.md): --level 27 --design hello_v2
@@ -763,15 +765,26 @@ def check_result(data):
     if LEVEL == 34:
         head = re.search(rb"^== level 34: inspect the code line of (\S+) \(read only\)$", data, re.M)
         part = data[head.start():] if head else b""
-        facts["level34"] = {"design": head.group(1).decode() if head else None,
-                            "checks_passed": b"\nchecks passed: the bytes beside the site are as expected\n" in part,
-                            "stock": len(re.findall(rb"^site 0x[0-9a-f]{8}: holds the stock bytes$", part, re.M)),
-                            "changed": len(re.findall(rb"^site 0x[0-9a-f]{8}: holds the new bytes$", part, re.M)),
-                            "other": len(re.findall(rb"^site 0x[0-9a-f]{8}: holds neither the stock nor the new bytes$", part, re.M)),
-                            "read_only": b"\nREAD ONLY: no byte was written\n" in part,
-                            "released": part.count(b"\nbuffer released\n"),
-                            "refused": [m.decode() for m in re.findall(rb"^(!! .*; nothing is written)$", part, re.M)],
-                            "problems": [m.decode() for m in re.findall(rb"^(?:site|undo) 0x[0-9a-f]{8}: (!! .*)$|^(!! .*)$", part, re.M) for m in m if m]}
+        verdict = re.search(rb"^VERDICT: (STOCK|CHANGED|OTHER|MIXED|REFUSED)$", data, re.M)
+        site_rows = re.findall(rb"^site (0x[0-9a-f]{8}): holds (the stock bytes|the new bytes|neither the stock nor the new bytes)$", data, re.M)
+        f = {"design": head.group(1).decode() if head else None,
+             "verdict": verdict.group(1).decode() if verdict else None,
+             "sites": [a.decode() for a, _ in site_rows],
+             "states": [b.decode() for _, b in site_rows],
+             "checks_passed": b"\nchecks passed: the bytes beside the site are as expected\n" in part,
+             "read_only": b"\nREAD ONLY: no byte was written\n" in part,
+             "failed": b"\nINSPECTION FAILED: " in part,
+             "released": part.count(b"\nbuffer released\n"),
+             "refused": [m.decode() for m in re.findall(rb"^(!! .*; nothing is written)$", part, re.M)],
+             "problems": [m.decode() for m in re.findall(rb"^(?:site|undo) 0x[0-9a-f]{8}: (!! .*)$|^(!! .*)$", part, re.M) for m in m if m]}
+        # Only one exact observation passes: the pinned design and address, a passed guard, a
+        # single stock site, the read-only marker, a release, a complete file and no failure line.
+        f["passed"] = (facts["header_ok"] and facts["complete"] and head is not None
+                       and f["design"] == DESIGN
+                       and f["verdict"] == "STOCK"
+                       and f["sites"] == ["0x%08x" % CODE_SITE] and f["states"] == ["the stock bytes"]
+                       and f["checks_passed"] and f["read_only"] and f["released"] == 1 and not f["failed"])
+        facts["level34"] = f
     if LEVEL == 27:
         part = data.split(b"== level 27:", 1)[1] if b"== level 27:" in data else b""
         verdict = re.search(rb"^== level 27 verdict: (.*)$", part, re.M)
@@ -1081,6 +1094,12 @@ def check_result(data):
     return facts
 
 
+def level34_failed(session):
+    """True unless the fetched level 34 result is the exact stock confirmation."""
+    seen = session.results.get("ct6", {}).get("result", {}).get("level34", {})
+    return not seen.get("passed")
+
+
 def body_run(session, camera, lib):
     out = session.results["ct6"] = {"library_bytes": len(lib), "library_sha256": LIB_SHA256, "library_sent": False}
     known_answer(session, camera)
@@ -1229,14 +1248,15 @@ def body_run(session, camera, lib):
             session.say("!! THE UNDO DID NOT COMPLETE: A LINE OF COPROCESSOR CODE MAY BE PARTLY CHANGED. Cold boot the camera now (battery out for 10 seconds) before anything else.")
     if LEVEL == 34:
         f = facts["level34"]
-        state = ("READ ONLY: the line is stock" if f["read_only"] and f["stock"]
-                 else "READ ONLY: the line is already the new bytes" if f["read_only"] and f["changed"]
-                 else "READ ONLY: the site is neither stock nor new" if f["read_only"]
-                 else "REFUSED, nothing read" if f["refused"] else "NO REPORT")
-        session.say("Level 34 (inspect, %s): %s. Guard: %s. Sites: %d stock, %d new, %d other. Buffer released: %d%s"
-                    % (f["design"], state, "passed" if f["checks_passed"] else "NOT passed",
-                       f["stock"], f["changed"], f["other"], f["released"],
-                       "; reported: " + "; ".join(f["problems"]) if f["problems"] else ""))
+        if f["passed"]:
+            session.say("Level 34 (inspect, %s): STOCK at 0x%08x. Guard passed, one site, read only, buffer released. Nothing was written."
+                        % (f["design"], CODE_SITE))
+        else:
+            session.say("STOP: level 34 did NOT confirm the stock line. verdict %s; design %s; guard %s; sites %s %s; read-only %s; released %d; failed %s; complete %s%s"
+                        % (f["verdict"], f["design"], "passed" if f["checks_passed"] else "NOT passed",
+                           f["sites"] or "none", f["states"] or "", "yes" if f["read_only"] else "NO", f["released"],
+                           "yes" if f["failed"] else "no", "yes" if facts["complete"] else "NO",
+                           "; reported: " + "; ".join(f["problems"]) if f["problems"] else ""))
     if LEVEL == 23:
         f = facts["level23"]
         session.say("Level 23 (%s): verdict %s. Copies at %s; guards %d as in the file, %d not; sites %d stock, %d target, %d other%s"
@@ -1414,6 +1434,13 @@ def body_remove_only(session, camera, lib):
 def canned_result():
     """A result in the helper's format, for a simulated camera without the emulator."""
     out = b"readcheck 1 level %d\neuid 0\n== file /proc/version\nLinux (simulated)\n\n== end 18 bytes\n" % LEVEL
+    if LEVEL == 34:
+        out += (b"== level 34: inspect the code line of " + DESIGN.encode() + b" (read only)\n"
+                b"checks passed: the bytes beside the site are as expected\n"
+                b"site 0x%08x: holds the stock bytes\n"
+                b"VERDICT: STOCK\n"
+                b"READ ONLY: no byte was written\n"
+                b"buffer released\n") % CODE_SITE
     lead = b"== done, bytes written before this line: "
     return out + lead + b"%d\n" % (len(out) + len(lead))
 
@@ -1647,6 +1674,26 @@ def selftest(lib):
     check(sent(s).index(D) < len(sent(s)) - 2 and sent(s)[-1] == "GET_FILE2", "normal run: the delete comes before the result is read")
     check(LIB_PATH.decode() not in sim.fs and r["library_on_camera_after"] is False and sim.loads == 1, "normal run: loaded once, library gone and confirmed gone")
     check(r["result"]["header_ok"] and r["result"]["complete"] and r["result"]["euid"] == 0, "normal run: result fetched and well-formed (%s helper)" % sim.how)
+    if LEVEL == 34:
+        good = check_result(canned_result())["level34"]
+        check(good["passed"] and good["verdict"] == "STOCK" and good["sites"] == ["0x%08x" % CODE_SITE],
+              "level 34: a valid stock report passes")
+        cases = {
+            "a wrong design": canned_result().replace(b"burst15_c2_v1", b"something_else", 1),
+            "a failed guard": canned_result().replace(b"checks passed:", b"!! not passed:", 1),
+            "a truncated report": canned_result().rsplit(b"== done, bytes written before this line:", 1)[0],
+            "a changed line": canned_result().replace(b"holds the stock bytes", b"holds the new bytes").replace(b"VERDICT: STOCK", b"VERDICT: CHANGED"),
+            "a foreign site": canned_result().replace(b"holds the stock bytes", b"holds neither the stock nor the new bytes").replace(b"VERDICT: STOCK", b"VERDICT: OTHER"),
+            "a refusal": canned_result().replace(b"VERDICT: STOCK", b"VERDICT: REFUSED"),
+            "no read-only marker": canned_result().replace(b"READ ONLY: no byte was written\n", b""),
+        }
+        for what, text in cases.items():
+            check(not check_result(text)["level34"]["passed"], "level 34: %s does not pass" % what)
+        class _Bad:
+            results = {"ct6": {"result": {"level34": {"passed": False}}}}
+        class _Good:
+            results = {"ct6": {"result": {"level34": {"passed": True}}}}
+        check(level34_failed(_Bad) and not level34_failed(_Good), "level 34: the exit gate follows the verdict")
     if LEVEL == 5 and sim.how == "emulated":
         f = r["result"]["level56"]
         check(f["done"] and f["as_expected"] == 14 and f["written"] == 14 and not f["problems"] and f["released"] == 1, "normal run, level 5: 14 sites as expected, 14 written and read back, done")
@@ -1932,7 +1979,8 @@ def main():
                   "whatever levels 5, 13, 16 and 19 wrote: do not cold boot between the steps of one test.")
     if session.status != "completed":
         raise SystemExit(1)
-
+    if LEVEL == 34 and level34_failed(session):
+        raise SystemExit(1)                         # a completed session is not a passed inspection
 
 if __name__ == "__main__":
     main()

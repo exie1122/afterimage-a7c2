@@ -93,18 +93,28 @@ static int cw_guard_ok(const struct cw_site *s, const struct cw_site *sites, u32
 }
 
 /* What the site holds: stock, changed, something else, or the read failed. */
-static int cw_state(const struct cw_io *io, const struct cw_site *s, u8 line[CW_LINE])
+static int cw_state_line(const struct cw_site *s, const u8 *line)
 {
-    if (io->read_line(io->ctx, cw_line_base(s), line)) return CW_ST_READFAIL;
     const u8 *p = line + s->line_off;
     if (cw_same(p, s->stock, s->len)) return CW_ST_STOCK;
     if (cw_same(p, s->changed, s->len)) return CW_ST_CHANGED;
     return CW_ST_OTHER;
 }
 
+#ifndef CW_READ_ONLY
+static int cw_state(const struct cw_io *io, const struct cw_site *s, u8 line[CW_LINE])
+{
+    if (io->read_line(io->ctx, cw_line_base(s), line)) return CW_ST_READFAIL;
+    return cw_state_line(s, line);
+}
+#endif
+
 #ifdef CW_READ_ONLY
-/* Read every site and classify it. This function exists only in a read-only build,
- * where there is no write callback and no cw_run/cw_put at all. */
+/* Read every site once and classify it from the same sample. There is deliberately
+ * no second read: the guard and the classification must describe one observation,
+ * or a change between two reads could pass the guard on one and report the other.
+ * This function exists only in a read-only build, where there is no write callback
+ * and no cw_run/cw_put at all. */
 static enum cw_verdict cw_inspect(const struct cw_io *io, const struct cw_site *sites, u32 n,
                                   int *state, cw_event_fn ev, void *ctx)
 {
@@ -131,15 +141,10 @@ static enum cw_verdict cw_inspect(const struct cw_io *io, const struct cw_site *
             return CW_REFUSED;
         }
         if (ev) ev(ctx, CW_EV_GUARD, i, CW_G_OK);
+        state[i] = cw_state_line(s, line);
+        if (ev) ev(ctx, CW_EV_PASS1, i, state[i]);
     }
     if (ev) ev(ctx, CW_EV_GUARDS_OK, 0, 0);
-
-    for (u32 i = 0; i < n; i++) {
-        int st = cw_state(io, &sites[i], line);
-        state[i] = st;
-        if (ev) ev(ctx, CW_EV_PASS1, i, st);
-        if (st == CW_ST_READFAIL) return CW_REFUSED;
-    }
     return CW_INSPECTED;
 }
 #endif /* CW_READ_ONLY */

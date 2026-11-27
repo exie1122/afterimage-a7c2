@@ -55,40 +55,64 @@ The three libraries were built from `build_c2_write.sh` and run in Unicorn.
   command reproduces **all 28 existing pins byte for byte**, so the build
   environment matches the one that produced the rest of the kit.
 - **Hashes.** Level 32
-  `b007c5a4d3a6fa6464af5ba0a64698a51e7a161d65602819b042d3bca96a808c` (19464
+  `9220b58fe40609515b28e64bac72d1126c5c090fa6b780b30d9edd46736e6cf9` (19448
   bytes), level 33
-  `d3e78ea79bd62268e15f48f844856eaf8787f107de85735a02ddc812ec15cf5b` (19720
+  `04c9f95e8d28ce1133d35e8bcfb5687505dc12eb24b1fec59233abd50d187170` (19720
   bytes), level 34
-  `bd2e76cf3abc656c83811d824f2db4d6f08c864f7f40eb32aab93c9ebbe3b75d` (13800
+  `e2d504ad2830d3e8f4319cb99e8583226024fb685a5885241f992c60f2a9c42f` (15272
   bytes). All three are pinned in `c2_level_run.py`.
 - **Imports.** Only `sen_dma_transfer`, `dmm_alloc`, `dmm_free`, the same three
   the other levels import.
 - **Read-only build.** Level 34 is compiled with `-DCW_READ_ONLY`, so the core it
   links has no write callback and no `cw_run`/`cw_put`. `check_no_cp_write.py`
-  reads the ELF, maps the `sen_dma_transfer` PLT entry, and finds one call site
-  that loads `w0=0`; levels 32/33 have two, `w0=0` and `w0=1`.
+  reads the ELF, maps the `sen_dma_transfer` PLT entry, requires complete
+  disassembly and no indirect branch outside `.plt`, and finds one call site that
+  loads `w0=0`; levels 32/33 have two, `w0=0` and `w0=1`. The runner requires
+  exactly the expected number of calls.
+- **One sample, one verdict.** Level 34 reads the 64-byte line **once**, checks
+  the guard and classifies the site from that same buffer, and prints one
+  machine-readable `VERDICT: STOCK|CHANGED|OTHER|MIXED|REFUSED` line on every
+  path. The runner accepts only `VERDICT: STOCK` for the pinned design and
+  address with the guard passed, one stock site, the read-only and release
+  markers, a complete file and no `INSPECTION FAILED` line; anything else makes
+  the run exit nonzero.
 - **Emulator.** `helper_c2/emu_code_write.py` passes against these files. Level
-  34 reads and classifies a stock and a changed line with zero writes; put-back
-  on a stock line writes nothing; apply reads before writing and changes only the
-  two site bytes; a second apply writes nothing (`NOTHING TO DO`); put-back of a
-  patched line restores it byte for byte; a drifted guard byte refuses every
-  write; a write that lands but reports failure is rolled back to stock.
+  34 reads once and classifies a stock and a changed line with zero write
+  requests (counted at the import, before validation); put-back on a stock line
+  writes nothing; apply reads before writing and changes only the two site bytes;
+  a second apply writes nothing (`NOTHING TO DO`); put-back of a patched line
+  restores it byte for byte; a drifted guard byte refuses every write; a write
+  that lands but reports failure is rolled back to stock.
 
 This proves the built ARM code does what the design says against a model
 camera. It does **not** prove the CP exposes this address to the DMA engine,
 accepts the write, or executes the new instruction.
 
-## Two independent reviews
+## Three independent reviews
 
 - **Qwen4 Max** (adversarial, pre-hardware): no blocking issue; found that the
   committed harness had no level-33-on-stock scenario, which is now the harness's
   first case, and suggested the CP-range check now in the emulator.
-- **Claude Opus 5.5** (pre-hardware): do not use level 33 as a "read-only" check.
-  It noted that `touched[i]` is set before the write, so an inconsistent read can
-  reach the undo path, which for level 33 writes the *changed* bytes. It also
-  weighted the service-partition file write more heavily than this record did.
-  Level 34 exists because of the first point; the second is addressed below and
-  is not fully removable.
+- **Claude Opus 5.5, first pass** (pre-hardware): do not use level 33 as a
+  "read-only" check. It noted that `touched[i]` is set before the write, so an
+  inconsistent read can reach the undo path, which for level 33 writes the
+  *changed* bytes. It also weighted the service-partition file write more heavily
+  than this record did. Level 34 exists because of the first point; the second is
+  addressed below and is not fully removable.
+- **Claude Opus 5.5, second pass** (pre-hardware): four blocking defects in the
+  first level 34, all reproduced offline and all fixed:
+  1. the guard read one sample and the classification read another, so two
+     different successful reads could report "stock"; level 34 now reads once and
+     uses that sample for both (`cw_state_line`);
+  2. a refused or unreadable inspection printed no terminal outcome, and the
+     runner treated a completed session as success; level 34 now always prints a
+     `VERDICT`, and the runner exits nonzero unless it is `STOCK`;
+  3. the foreign-site sentence did not match the parser's end-of-line pattern;
+     the sentence is clean now and the verdict carries the outcome;
+  4. a missing capstone/pyelftools silently skipped the ELF check; set
+     `BURST15_STRICT_ELF_CHECK=1` to make that a failure in a release gate.
+  It also asked for overflow-safe bounds (`phys > RAM_HI - CP_PAGE`) and a
+  write-request counter before validation, both now in the source and harness.
 
 ## What none of this makes safe
 
@@ -120,7 +144,9 @@ cd windows/tools/camera_tests/CT6_memory_read_check/helper_c2
 python -B emu_code_write.py libJit_c2_level32_burst15_c2_v1.so \
     libJit_c2_level33_burst15_c2_v1.so libJit_c2_level34_burst15_c2_v1.so
 
-# the ELF itself: level 34 must have no CP write call (needs capstone and pyelftools)
+# the ELF itself: level 34 must have no CP write call (needs capstone and pyelftools).
+# The release gate sets BURST15_STRICT_ELF_CHECK=1 so a missing dependency fails instead of skipping.
+BURST15_STRICT_ELF_CHECK=1 python3 -B burst/test_delivery.py
 python -B check_no_cp_write.py libJit_c2_level34_burst15_c2_v1.so
 python -B check_no_cp_write.py --expect write libJit_c2_level32_burst15_c2_v1.so
 ```
@@ -158,13 +184,16 @@ check should not depend on that. Level 34 is compiled with `-DCW_READ_ONLY`: the
 core has no write callback and no `cw_run`/`cw_put`, and `check_no_cp_write.py`
 confirms from the ELF that its only `sen_dma_transfer` call loads `w0=0`.
 
-On a stock camera level 34 reads the 64-byte line, checks the guard, reports
-`site 0x004a0340: holds the stock bytes` and `READ ONLY: no byte was written`.
-The emulator harness runs this against the built library on a stock and a changed
-line, with zero writes. If it prints `checks passed` and the stock line, the CP
-line is reachable through the helper and matches the pinned stock image, and
-nothing was written. If it refuses, the address, the image, or the CP read path
-is wrong; stop.
+On a stock camera level 34 reads the 64-byte line once, checks the guard and the
+site from that one sample, and reports
+`site 0x004a0340: holds the stock bytes`, `VERDICT: STOCK` and
+`READ ONLY: no byte was written`. The runner accepts only that combination for
+the pinned design and address, with the guard passed, one site, the release
+marker and a complete file; anything else prints `STOP` and exits nonzero. The
+emulator harness runs the same build on a stock and a changed line with zero
+write requests. If the run passes, the CP line is reachable through the helper
+and matches the pinned stock image, and nothing was written. If it does not, the
+address, the image, the read path or the report is wrong; stop.
 
 Then the write-observe-restore probe, on stills, idle, not bursting. A no-op
 probe (write the stock bytes, read the stock bytes back) cannot tell a landed

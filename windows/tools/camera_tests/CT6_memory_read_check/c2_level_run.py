@@ -64,9 +64,9 @@ PINS = {
     # from build_c2_write.sh and the A7C II 2.01 libsencore.so. helper_c2/emu_code_write.py passes against these
     # files. The design is still "deployable": false and stays out of open_gate_apply_c2.py until a hardware trial
     # (burst/DELIVERY.md): a code write that lands in the emulator is not a proven physical burst.
-    (32, "burst15_c2_v1"): "b007c5a4d3a6fa6464af5ba0a64698a51e7a161d65602819b042d3bca96a808c",
-    (33, "burst15_c2_v1"): "d3e78ea79bd62268e15f48f844856eaf8787f107de85735a02ddc812ec15cf5b",
-    (34, "burst15_c2_v1"): "bd2e76cf3abc656c83811d824f2db4d6f08c864f7f40eb32aab93c9ebbe3b75d",
+    (32, "burst15_c2_v1"): "9220b58fe40609515b28e64bac72d1126c5c090fa6b780b30d9edd46736e6cf9",
+    (33, "burst15_c2_v1"): "04c9f95e8d28ce1133d35e8bcfb5687505dc12eb24b1fec59233abd50d187170",
+    (34, "burst15_c2_v1"): "e2d504ad2830d3e8f4319cb99e8583226024fb685a5885241f992c60f2a9c42f",
 }
 C2 = HERE / "helper_c2"
 
