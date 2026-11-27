@@ -209,45 +209,54 @@ def excluded(rel):
     return rel == "android/A7CII-OpenGate.apk"       # source archive only; 31 MB, not camera payload
 
 
-def payload_files():
-    files = []
-    for path in sorted(REPO.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(REPO).as_posix()
-        if not excluded(rel):
-            files.append(rel)
-    return files
-
-
-def build_payload(out):
-    files = payload_files()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for rel in files:
-            src = REPO / rel
-            info = zipfile.ZipInfo("%s/%s" % (PAYLOAD, rel), date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.create_system = 3
-            mode = 0o755 if (src.suffix in {".sh", ".command"} or os.access(src, os.X_OK)) else 0o644
-            info.external_attr = (stat.S_IFREG | mode) << 16
-            z.writestr(info, src.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-    return files
-
-
 def git(*args):
     return subprocess.run(["git"] + list(args), cwd=str(REPO), capture_output=True, text=True)
 
 
-def build_source(out):
-    dirty = git("status", "--porcelain")
-    if dirty.returncode != 0:
-        raise SystemExit("STOP: git status failed: %s" % dirty.stderr.strip())
-    if dirty.stdout.strip():
-        raise SystemExit("STOP: the working tree is not clean; commit before --build:\n%s" % dirty.stdout)
-    p = git("archive", "--format=zip", "--prefix=%s/" % SOURCE, "-o", str(out), "HEAD")
+def tracked_files():
+    p = git("ls-files", "-z")
     if p.returncode != 0:
-        raise SystemExit("STOP: git archive failed: %s" % p.stderr.strip())
-    return out
+        raise SystemExit("STOP: git ls-files failed: %s" % p.stderr.strip())
+    return [name for name in p.stdout.split("\0") if name]
+
+
+def check_line_endings():
+    files = [rel for rel in tracked_files() if rel.endswith((".cmd", ".sh", ".command"))]
+    say("-- line endings (.cmd CRLF, .sh/.command LF)")
+    bad = []
+    for rel in files:
+        data = (REPO / rel).read_bytes()
+        if rel.endswith(".cmd"):
+            if b"\r\n" not in data or data.replace(b"\r\n", b"").count(b"\n"):
+                bad.append((rel, "must be CRLF-only"))
+        elif b"\r\n" in data:
+            bad.append((rel, "must be LF-only"))
+    if bad:
+        FAILURES.append("line endings")
+        for rel, why in bad:
+            say("   FAIL: %s: %s" % (rel, why))
+    else:
+        say("   PASS (%d files)" % len(files))
+
+
+def payload_files():
+    return [rel for rel in tracked_files() if not excluded(rel)]
+
+
+def build_payload(root, out, files):
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for rel in files:
+            src = root / rel
+            if not src.is_file():
+                raise SystemExit("STOP: %s is missing from the HEAD archive" % rel)
+            info = zipfile.ZipInfo("%s/%s" % (PAYLOAD, rel), date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            # Suffix-based modes, not os.access: the zip is identical on Windows and Unix.
+            mode = 0o755 if src.suffix in {".sh", ".command"} else 0o644
+            info.external_attr = (stat.S_IFREG | mode) << 16
+            z.writestr(info, src.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    return files
 
 
 def sha256(path):
@@ -269,42 +278,96 @@ def verify_zip(path, required):
             raise SystemExit("STOP: %s is corrupt" % path.name)
 
 
+def require_clean():
+    dirty = git("status", "--porcelain")
+    if dirty.returncode != 0:
+        raise SystemExit("STOP: git status failed: %s" % dirty.stderr.strip())
+    if dirty.stdout.strip():
+        raise SystemExit("STOP: the working tree is not clean; commit before --build:\n%s" % dirty.stdout)
+
+
 def build(args):
+    # The tree check runs before the first write: a failed build must leave the
+    # previous dist, including its SHA256SUMS, consistent and untouched.
+    require_clean()
     if FAILURES:
         raise SystemExit("STOP: %d gate(s) failed; no archives were written." % len(FAILURES))
+    if SKIPS and not args.allow_skips:
+        raise SystemExit("STOP: %d gate(s) skipped; a public build needs the full suite "
+                         "(pass --allow-skips only for a private build)." % len(SKIPS))
     DIST.mkdir(parents=True, exist_ok=True)
-    payload = DIST / ("%s.zip" % PAYLOAD)
-    source = DIST / ("%s.zip" % SOURCE)
-    say()
-    say("-- payload archive")
-    files = build_payload(payload)
-    verify_zip(payload, [
-        "%s/README.md" % PAYLOAD,
-        "%s/LICENSE" % PAYLOAD,
-        "%s/windows/tools/camera_tests/CT6_memory_read_check/open_gate_apply_c2.py" % PAYLOAD,
-        "%s/windows/tools/camera_tests/CT6_memory_read_check/helper_c2/libJit_c2_level34_burst15_c2_v1.so" % PAYLOAD,
-        "%s/windows/tools/reference/a7iv_602/0700_part_image/dev/nflasha15/share/pmbp/DeviceInfo.xml" % PAYLOAD,
-        "%s/linux/run.sh" % PAYLOAD,
-        "%s/macos/run.sh" % PAYLOAD,
-        "%s/burst/apply_burst15.py" % PAYLOAD,
-    ])
-    say("   %s (%d files)" % (payload.name, len(files)))
-    say("-- source archive")
-    build_source(source)
-    verify_zip(source, ["%s/README.md" % SOURCE, "%s/android/A7CII-OpenGate.apk" % SOURCE])
-    say("   %s" % source.name)
-    sums = DIST / "SHA256SUMS"
-    sums.write_text("".join("%s  %s\n" % (sha256(p), p.name) for p in (payload, source)), encoding="utf8")
-    (DIST / "PAYLOAD_CONTENTS.txt").write_text(
-        "".join("%s  %s\n" % (sha256(REPO / rel), rel) for rel in files), encoding="utf8")
-    notes = (REPO / "release" / "RELEASE_NOTES.md").read_text(encoding="utf8").rstrip()
-    notes += ("\n\n## SHA-256 of this release's archives\n\n```\n"
-              + sums.read_text(encoding="utf8") + "```\n")
-    (DIST / "RELEASE_NOTES.md").write_text(notes, encoding="utf8")
+    temp = Path(tempfile.mkdtemp(prefix="afterimage-build-"))
+    temps = []
+    try:
+        head = temp / "head.zip"
+        p = git("archive", "--format=zip", "-o", str(head), "HEAD")
+        if p.returncode != 0:
+            raise SystemExit("STOP: git archive failed: %s" % p.stderr.strip())
+        root = temp / "src"
+        with zipfile.ZipFile(head) as z:
+            z.extractall(root)
+        files = payload_files()
+        payload_tmp = DIST / (".%s.tmp.zip" % PAYLOAD)
+        source_tmp = DIST / (".%s.tmp.zip" % SOURCE)
+        sums_tmp = DIST / ".SHA256SUMS.tmp"
+        contents_tmp = DIST / ".PAYLOAD_CONTENTS.tmp"
+        notes_tmp = DIST / ".RELEASE_NOTES.tmp"
+        temps = [payload_tmp, source_tmp, sums_tmp, contents_tmp, notes_tmp]
+
+        say()
+        say("-- payload archive")
+        build_payload(root, payload_tmp, files)
+        verify_zip(payload_tmp, [
+            "%s/README.md" % PAYLOAD,
+            "%s/LICENSE" % PAYLOAD,
+            "%s/windows/tools/camera_tests/CT6_memory_read_check/open_gate_apply_c2.py" % PAYLOAD,
+            "%s/windows/tools/camera_tests/CT6_memory_read_check/helper_c2/libJit_c2_level34_burst15_c2_v1.so" % PAYLOAD,
+            "%s/windows/tools/reference/a7iv_602/0700_part_image/dev/nflasha15/share/pmbp/DeviceInfo.xml" % PAYLOAD,
+            "%s/linux/run.sh" % PAYLOAD,
+            "%s/macos/run.sh" % PAYLOAD,
+            "%s/burst/apply_burst15.py" % PAYLOAD,
+        ])
+        say("   %s (%d files)" % (payload_tmp.name, len(files)))
+
+        say("-- source archive")
+        p = git("archive", "--format=zip", "--prefix=%s/" % SOURCE, "-o", str(source_tmp), "HEAD")
+        if p.returncode != 0:
+            raise SystemExit("STOP: git archive failed: %s" % p.stderr.strip())
+        verify_zip(source_tmp, ["%s/README.md" % SOURCE, "%s/android/A7CII-OpenGate.apk" % SOURCE])
+        say("   %s" % source_tmp.name)
+
+        sums = "".join("%s  %s.zip\n" % (sha256(path), name)
+                       for path, name in ((payload_tmp, PAYLOAD), (source_tmp, SOURCE)))
+        sums_tmp.write_text(sums, encoding="utf8")
+        contents_tmp.write_text("".join("%s  %s\n" % (sha256(root / rel), rel) for rel in files), encoding="utf8")
+        notes = (REPO / "release" / "RELEASE_NOTES.md").read_text(encoding="utf8").rstrip()
+        notes += "\n\n## SHA-256 of this release's archives\n\n```\n" + sums + "```\n"
+        notes_tmp.write_text(notes, encoding="utf8")
+
+        # Every artifact exists and has been verified. Invalidate the old sums
+        # first, then replace in one pass, so new files are never paired with
+        # old sums.
+        old_sums = DIST / "SHA256SUMS"
+        if old_sums.exists():
+            old_sums.unlink()
+        os.replace(payload_tmp, DIST / ("%s.zip" % PAYLOAD))
+        os.replace(source_tmp, DIST / ("%s.zip" % SOURCE))
+        os.replace(contents_tmp, DIST / "PAYLOAD_CONTENTS.txt")
+        os.replace(notes_tmp, DIST / "RELEASE_NOTES.md")
+        os.replace(sums_tmp, DIST / "SHA256SUMS")
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+        for path in temps:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
     say()
     say("Wrote:")
     for path in sorted(DIST.iterdir()):
-        say("  %s  %d bytes" % (path.name, path.stat().st_size))
+        if path.is_file():
+            say("  %s  %d bytes" % (path.name, path.stat().st_size))
 
 
 def main():
@@ -312,12 +375,17 @@ def main():
     ap.add_argument("--check", action="store_true", help="run the offline gates only")
     ap.add_argument("--build", action="store_true", help="run the gates and write the release archives")
     ap.add_argument("--skip-emulator", action="store_true", help="skip the Unicorn harness (the rest still runs)")
+    ap.add_argument("--allow-skips", action="store_true",
+                    help="with --build: allow skipped gates (a public release needs the full suite)")
     args = ap.parse_args()
     if not (args.check or args.build):
         ap.error("choose --check or --build")
+    if args.build:
+        require_clean()                     # before the gates and before any write
     say("Afterimage release %s" % VERSION)
     say("Python: %s" % PY)
     check_version()
+    check_line_endings()
     check_pins()
     check_burst_suite()
     check_cleanup()

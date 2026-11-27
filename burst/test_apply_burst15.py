@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apply_burst15 as trial  # noqa: E402
@@ -115,6 +116,38 @@ class OutcomeTests(unittest.TestCase):
         self.manifest(32, ("level3233", {"done": True, "nothing_to_do": False, "undone": False,
                                          "undo_incomplete": False, "refused": [], "problems": []}))
         self.assertFalse(trial.outcome(self.folder, 33, trial.PINS[33])[0])
+
+
+class OrchestrationTests(unittest.TestCase):
+    """The apply order is part of the safety gate, not just the session parser."""
+
+    def test_apply_runs_34_then_32_with_the_inspection_hash(self):
+        calls = []
+
+        def fake_run(n, total, level, what, firmware, clear):
+            calls.append((level, clear))
+            return True, "ok", "hash-%d" % level
+
+        with patch.object(trial, "run_step", side_effect=fake_run), \
+             patch.object(trial, "require_ready", return_value=(True, False)), \
+             patch("builtins.input", return_value="APPLY BURST15"):
+            self.assertTrue(trial.live_apply("2.01", None))
+        self.assertEqual(calls, [(34, None), (32, "hash-34")])
+
+    def test_apply_stops_before_any_write_if_inspection_fails(self):
+        with patch.object(trial, "run_step", return_value=(False, "not stock", None)) as run, \
+             patch("builtins.input") as ask:
+            self.assertFalse(trial.live_apply("2.01", None))
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[2], 34)
+        ask.assert_not_called()
+
+    def test_apply_stops_before_the_write_if_confirmation_is_wrong(self):
+        with patch.object(trial, "run_step", return_value=(True, "ok", "hash-34")) as run, \
+             patch("builtins.input", return_value="no"):
+            self.assertFalse(trial.live_apply("2.01", None))
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[2], 34)
 
 
 if __name__ == "__main__":

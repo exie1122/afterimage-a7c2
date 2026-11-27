@@ -273,9 +273,15 @@ afterwards, and stop at the first overheat warning rather than letting it cut of
   runtime at 15 fps stills exists. The Discord figures are for 5.7K video; they
   bound nothing here.
 
-The libraries and the tests write nothing by themselves. The one live write
-path is `burst/apply_burst15.py`, and it is deliberately manual: `--apply` runs
-the read-only level 34 first and refuses to write unless that exact verdict is
-`VERDICT: STOCK`. The design remains `"deployable": false` until the trial above
-produces measured evidence; bundling the entry point in v0.1.0-experimental does
-not change that.
+The libraries and the tests write nothing by themselves. The only orchestrated
+live entry point is `burst/apply_burst15.py`, and it is deliberately manual:
+`--apply` runs the read-only level 34 first and refuses to write unless that
+exact verdict is `VERDICT: STOCK`. The design remains `"deployable": false`
+until the trial above produces measured evidence; bundling the entry point in
+v0.1.0-experimental does not change that.
+
+The runner can also be invoked directly as an expert path
+(`c2_level_run.py --go --level 32 --design burst15_c2_v1 ...`), as the trial
+section above shows. That path skips the orchestrator's level 34 precondition;
+the on-camera guarded-line core still refuses non-stock bytes, but the level 34
+first contact is the release's recommended sequence.

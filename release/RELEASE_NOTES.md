@@ -16,8 +16,11 @@ levels of evidence:
 
 The burst15 payload is bundled because the fork now contains it. Bundling it is
 not a claim that it works. The design record stays `"deployable": false`, it is
-not wired into `open_gate_apply_c2.py`, and the only live entry point is a
-separate manual launcher that runs the read-only level 34 check first.
+not wired into `open_gate_apply_c2.py`, and the only orchestrated live entry
+point is a separate manual launcher that runs the read-only level 34 check
+first. The underlying runner can also be invoked directly as an expert path
+(`c2_level_run.py --level 32`); that skips the orchestrator's level 34
+precondition, so the documented launcher sequence is the one to follow.
 
 ## Read this before running anything
 
@@ -47,15 +50,16 @@ separate manual launcher that runs the read-only level 34 check first.
 
 ## What is in the payload archive
 
-The `afterimage-a7c2-v0.1.0-experimental-payload.zip` asset is the runtime kit.
+The `afterimage-a7c2-0.1.0-experimental-payload.zip` asset is the runtime kit.
 It contains the launchers, setup scripts, the pinned helper libraries, the
 known-answer `DeviceInfo.xml`, the designs and the research records. It does not
 contain the inherited Android APK or any local virtual environment.
 
 ```
-windows/   open_gate_4k.cmd, open_gate_5.7k.cmd, burst15_experimental.cmd, setup.cmd
-macos/     the same four as .command, plus setup.command
-linux/     the same four as .sh, plus setup.sh and the Nix files
+windows/   open_gate_4k.cmd, open_gate_5.7k.cmd, both putback .cmd,
+           burst15_experimental.cmd, setup.cmd
+macos/     the same five launchers as .command, plus setup.command and run.sh
+linux/     the same five launchers as .sh, plus setup.sh, run.sh and the Nix files
 burst/     the burst15 records, measure.py, and apply_burst15.py
 windows/tools/camera_tests/CT6_memory_read_check/
            the apply runner and the 31 pinned .so libraries
@@ -108,7 +112,9 @@ linux/burst15_experimental.sh --undo
 `VERDICT: STOCK` for the pinned address. After the write, take one short Hi+,
 electronic-shutter, APS-C, compressed-RAW burst, copy every ARW into one
 directory, and run `burst/measure.py` against the 9.994 fps stock baseline.
-Then `--undo`. Do not cold boot between apply and measurement.
+The measurement tool needs `rawpy` and the `exiftool` binary; use the same
+Python environment as the launchers. Then `--undo`. Do not cold boot between
+apply and measurement.
 
 The direct script is `burst/apply_burst15.py`; `--dry-run` and `--selftest` send
 nothing.
@@ -133,7 +139,7 @@ them:
 sha256sum -c SHA256SUMS
 ```
 
-The offline gates are reproducible from the source archive:
+Most offline checks run from the source archive:
 
 ```sh
 python3 -B release/build_release.py --check
@@ -141,9 +147,13 @@ python3 -B release/build_release.py --check
 
 Use a Python with `rawpy`, `capstone`, `pyelftools` and `unicorn` for the full
 suite (the burst tests and the emulator need them), plus `gcc` for the helper
-host tests. The exact pinned toolchain for rebuilding the libraries is Zig
-0.13.0 (`ziglang==0.13.0.post1`, clang/LLD 18.1.6); any other version changes
-the pinned bytes and the runner refuses.
+host tests. The pinned-image verifier and the image-dependent tests need
+`cpapp-b.bin` from the private research checkout; that Sony firmware is not in
+this archive and is not redistributed, so those checks skip without it. The
+release build used the complete set, with zero skips; `--build` refuses to write
+archives when a gate was skipped. The exact pinned toolchain for rebuilding the
+libraries is Zig 0.13.0 (`ziglang==0.13.0.post1`, clang/LLD 18.1.6); any other
+version changes the pinned bytes and the runner refuses.
 
 ## License and provenance
 

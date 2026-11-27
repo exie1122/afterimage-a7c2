@@ -12,7 +12,11 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 ".venv\Scripts\python.exe" -I -B "..\burst\apply_burst15.py" %*
-if errorlevel 1 exit /b %errorlevel%
+if errorlevel 1 (
+  echo.
+  pause
+  exit /b 1
+)
 echo.
 echo The sessions are in windows\camera_private (newest folders). Review these files before sharing.
 pause

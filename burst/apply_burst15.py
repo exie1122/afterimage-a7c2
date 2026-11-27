@@ -1,8 +1,12 @@
 """Manual, experimental entry point for the burst15 CP code patch (levels 32/33/34).
 
-This is the only file in the public kit that can write the burst15 two-byte CP
-code change. It is deliberately separate from `open_gate_apply_c2.py`: the
-design record stays `"deployable": false`, and no movie step calls it.
+This is the only orchestrated entry point in the public kit for the burst15
+two-byte CP code change. It is deliberately separate from
+`open_gate_apply_c2.py`: the design record stays `"deployable": false`, and no
+movie step calls it. The underlying runner can also be invoked directly as an
+expert path (`c2_level_run.py --level 32`), which skips this orchestrator's
+level 34 precondition; the on-camera guarded-line core still refuses non-stock
+bytes.
 
 The patch has never run on a camera. What is proven is that the pinned stock
 image, the generated guard header and the three built libraries agree, and that
@@ -32,6 +36,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -139,7 +144,8 @@ def run_step(n, total, level, what, firmware, clear):
         cmd += ["--clear-result", clear]
     folder = None
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                         encoding="utf8", errors="replace", cwd=str(TOOLS.parent))
+                         encoding="utf8", errors="replace", cwd=str(TOOLS.parent),
+                         env={**os.environ, "PYTHONIOENCODING": "utf8"})
     for line in p.stdout:
         line = line.rstrip("\n")
         say("  " + line)
@@ -198,6 +204,7 @@ def live_apply(firmware, clear):
     say("Settings: Hi+, electronic shutter, APS-C, compressed RAW only. Keep the burst short.")
     say("Copy every original ARW from the burst into one directory and run:")
     say("  python3 burst/measure.py /path/to/one-burst")
+    say("  (needs rawpy and the exiftool binary; use the launcher's Python environment)")
     say("Compare with the 9.994 fps stock baseline in burst/README.md. A nominal 66 ms request")
     say("is not 15 fps; the measurement decides. If the camera powers off, the run is void.")
     say()

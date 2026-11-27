@@ -9,12 +9,17 @@ Nothing here touches a camera.
 ../sony-a7cii-research-15fps-audit/.venv/bin/python -B release/build_release.py --check
 ../sony-a7cii-research-15fps-audit/.venv/bin/python -B release/build_release.py --build
 
-# Gate subset that needs only the standard library and gcc:
+# Gate subset that needs only the standard library and gcc. This is a private
+# check; --build refuses to write a public archive with skipped gates unless
+# you pass --allow-skips.
 python3 -B release/build_release.py --check --skip-emulator
 ```
 
-`--build` requires a clean working tree because the source archive comes from
-`git archive HEAD`. It writes:
+`--build` requires a clean working tree because both archives come from
+`git archive HEAD`, and it refuses to write if any gate was skipped. It writes
+the artifacts to temporary names, verifies them, then replaces the previous
+`dist` in one pass; a failed build leaves the previous `SHA256SUMS` consistent.
+It writes:
 
 ```
 release/dist/

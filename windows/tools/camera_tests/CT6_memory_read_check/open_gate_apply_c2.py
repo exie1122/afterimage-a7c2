@@ -29,6 +29,7 @@ NTSC or PAL: the script asks (or take --ntsc / --pal). On the A7C II one pair of
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -222,7 +223,8 @@ def run_step(n, total, level, design, sha, facts_key, what, firmware, clear):
     if clear:
         cmd += ["--clear-result", clear]
     folder = None
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", cwd=str(MAP))
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", cwd=str(MAP),
+                         env={**os.environ, "PYTHONIOENCODING": "utf8"})
     for line in p.stdout:
         line = line.rstrip("\n")
         say("  " + line)
