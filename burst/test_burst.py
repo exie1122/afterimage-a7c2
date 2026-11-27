@@ -1,12 +1,14 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from measure import BODY_ID, MODE, SEQUENCE, TIME, measure, summarize
-from mode import BURST15_MODE, requested_fps
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from measure import BODY_ID, MODE, SEQUENCE, TIME, measure, summarize  # noqa: E402
+from mode import BURST15_MODE, requested_fps  # noqa: E402
 
 
 def record(index, timestamp):

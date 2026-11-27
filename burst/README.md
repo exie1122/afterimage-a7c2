@@ -77,6 +77,31 @@ Against the pinned image it reports 100 ms → 66 ms for drive selectors 2 and 4
 
 The delivery path is in `burst/DELIVERY.md`: a standalone header generator, a freestanding guarded-line core with host tests, the level 32/33/34 helper block, build-script entries, a Python check that the design, header and pinned image agree, an ELF check that the read-only build has no CP write call, and all three libraries built (Zig 0.13.0), pinned and run in a Unicorn harness. It stops at the hardware trial. The trial needs one body, measured with `burst/measure.py` against the 9.994 fps stock baseline.
 
+## The bundled experimental trial (v0.1.0-experimental)
+
+The release includes a separate, manual entry point for the two-byte code change.
+It is not part of `open_gate_apply_c2.py` and it does not change the design
+record: `burst/designs/burst15_c2_v1.json` stays `"deployable": false` because no
+camera has run it.
+
+| Launcher | Script | Steps |
+| --- | --- | --- |
+| `linux/burst15_experimental.sh` | `burst/apply_burst15.py` | `--inspect`, `--apply`, `--undo`, `--dry-run`, `--selftest` |
+| `macos/burst15_experimental.command` | the same | the same |
+| `windows/burst15_experimental.cmd` | the same | the same |
+
+`--inspect` runs level 34 and requires exactly `VERDICT: STOCK` for the pinned
+address. `--apply` runs level 34 first and refuses to write unless that exact
+result passes; it then asks for a separate `APPLY BURST15` confirmation and runs
+level 32. `--undo` runs level 33. The session gate rejects a completed session
+whose step rolled back, was refused, did not confirm helper removal, or (for
+level 34) did not produce the one exact stock verdict. `--dry-run` and
+`--selftest` send nothing.
+
+Every live helper is still staged through `/tmp/jiritsu/libJit.so` on
+`nflasha6`; a power loss during the create or delete is the one risk the
+read-only build cannot remove. The trial is manual for that reason.
+
 ## Repeating the baseline and evaluating a future capture
 
 1. On a stock A7C II already running firmware 2.01, use the settings above and take one fixed-focus burst lasting about two seconds. Copy every original ARW from that burst into its own directory. Record the drive mode, shutter mode and card model alongside the files so the run can be compared later. This uses the regular camera controls and requires no Afterimage installation.

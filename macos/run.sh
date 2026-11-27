@@ -1,6 +1,7 @@
 #!/bin/bash
 # Shared by the .command launchers: runs the Windows kit's own tools (open_gate_apply_c2.py) with this folder's Python.
 #   run.sh apply <open_gate_apply_c2.py arguments>
+#   run.sh burst15 <apply_burst15.py arguments>
 # macOS keeps its own mass-storage driver on the camera, and only root may take the camera over from it, so a live
 # run goes through sudo. --dry-run and --selftest send nothing and run without it.
 cd "$(dirname "$0")" || exit 1
@@ -15,7 +16,8 @@ close() {
 }
 case "$1" in
   apply) SCRIPT="$TOOLS/open_gate_apply_c2.py" ;;
-  *) echo "run.sh: first argument must be apply"; close 2 ;;
+  burst15) SCRIPT="$PWD/../burst/apply_burst15.py" ;;
+  *) echo "run.sh: first argument must be apply or burst15"; close 2 ;;
 esac
 shift
 if [ ! -x "$PY" ]; then

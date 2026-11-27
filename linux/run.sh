@@ -2,6 +2,7 @@
 # Shared by the .sh launchers: runs the Windows kit's own tools (open_gate_apply_c2.py) with this
 # folder's Python.
 #   run.sh apply <open_gate_apply_c2.py arguments>
+#   run.sh burst15 <apply_burst15.py arguments>
 # Linux keeps its own usb-storage driver on the camera's memory card, and both unmounting the card
 # and taking that driver over need root rights, so a live run goes through sudo. --dry-run and
 # --selftest send nothing and run without it.
@@ -22,7 +23,8 @@ if [ -z "$IN_NIX_SHELL" ] && [ -e /nix/store ] && command -v nix-shell >/dev/nul
 fi
 case "$1" in
   apply) SCRIPT="$TOOLS/open_gate_apply_c2.py" ;;
-  *) echo "run.sh: first argument must be apply"; close 2 ;;
+  burst15) SCRIPT="$PWD/../burst/apply_burst15.py" ;;
+  *) echo "run.sh: first argument must be apply or burst15"; close 2 ;;
 esac
 shift
 if [ ! -x "$PY" ]; then

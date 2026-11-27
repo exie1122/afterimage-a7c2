@@ -24,8 +24,10 @@ hardware trial. The design record stays `"deployable": false`, and
 | `helper_c2/libJit_c2_level{32,33,34}_burst15_c2_v1.so` | The built libraries, pinned. Zig 0.13.0 (clang 18.1.6), the same toolchain that reproduces every other pin. |
 | `c2_level_run.py` | Pins for all three, so `--level 32/33/34 --design burst15_c2_v1` is accepted and the SHA-256 is checked before anything is sent. |
 | `ct6_level1_run.py` | `--level 32/33/34`, a `level3233` and a `level34` result parser and report. |
-| `ct6_level1_run.py` | `--level 32/33` and a `level3233` result parser and report. |
 | `burst/test_delivery.py` | Offline checks that the design, the header and the pinned image agree, plus a Python model of the same algorithm. |
+| `burst/apply_burst15.py` | Manual, experimental trial entry point (level 34 -> 32, or 33), separate from `open_gate_apply_c2.py`. `--apply` runs the read-only level 34 first and refuses to write unless it is exactly `VERDICT: STOCK`. |
+| `burst/test_apply_burst15.py` | Offline tests of that session gate: exact stock verdict, rollback, refusal, incomplete undo, helper removal, identity and saved-result hash. |
+| `linux/burst15_experimental.sh`, `macos/burst15_experimental.command`, `windows/burst15_experimental.cmd` | Thin launchers for the manual trial; they reuse the same venv and USB takeover as the open-gate launchers. |
 
 ## What the algorithm guarantees
 
@@ -271,5 +273,9 @@ afterwards, and stop at the first overheat warning rather than letting it cut of
   runtime at 15 fps stills exists. The Discord figures are for 5.7K video; they
   bound nothing here.
 
-Nothing in this directory writes to a camera. The design is not deployable
-until the trial above produces measured evidence.
+The libraries and the tests write nothing by themselves. The one live write
+path is `burst/apply_burst15.py`, and it is deliberately manual: `--apply` runs
+the read-only level 34 first and refuses to write unless that exact verdict is
+`VERDICT: STOCK`. The design remains `"deployable": false` until the trial above
+produces measured evidence; bundling the entry point in v0.1.0-experimental does
+not change that.

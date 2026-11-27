@@ -139,8 +139,13 @@ run on a camera.
 
 The next step is the read-only level 34 first contact, then the
 write-observe-restore probe and a hardware trial on one body, measured with
-`burst/measure.py` against the 9.994 fps stock baseline. Every helper is staged
-through a file on the `nflasha6` service partition, so a power loss during that
-write or delete is the one risk no read-only build removes; that is a decision
-for the body's owner. Both remaining steps require the camera, so the work stops
-at the hardware boundary.
+`burst/measure.py` against the 9.994 fps stock baseline. The
+v0.1.0-experimental release bundles that sequence as a manual entry point
+(`burst/apply_burst15.py` and the `burst15_experimental` launchers); `--apply`
+runs the level 34 check first and refuses to write unless it reports
+`VERDICT: STOCK`. The design record stays `"deployable": false`, and no
+open-gate movie step calls it. Every helper is staged through a file on the
+`nflasha6` service partition, so a power loss during that write or delete is the
+one risk no read-only build removes; that is a decision for the body's owner.
+Both remaining steps require the camera, so the work stops at the hardware
+boundary.

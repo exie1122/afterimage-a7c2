@@ -7,6 +7,9 @@ __pycache__/
 *.pyc
 *.log
 *.tmp
+*.zip
+release/dist/
+dist/
 .DS_Store
 Thumbs.db
 desktop.ini

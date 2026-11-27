@@ -2,7 +2,11 @@
 
 Afterimage is an experimental Sony A7C II (ILCE-7CM2) project for firmware **2.01**, maintained by exie1122. It builds on Arcane Lantern’s open-gate field kit and khydrogenous’s Linux port. The current feature is 3:2 movie recording. **15 fps still-image burst is a future research goal.** [Original kit](https://github.com/ArcaneLantern/a7cii-open-gate-test) · [Linux port](https://github.com/ArcaneLantern/a7cii-open-gate-test/pull/2) · [GPL-3.0 license](LICENSE)
 
-The [15 fps burst prototype](burst/README.md) runs on the host. It exercises a per-shot request in the stock scheduler replay and measures capture-time spacing from existing ARWs. A two-byte patch site in the capture processor's interval selector is emulator-verified to change the Hi+ nominal request from 100 ms to 66 ms. A guarded CP code-write delivery level (32/33) and a read-only inspection build (34, no write path in the ELF) now exist, are built and pinned (Zig 0.13.0), and pass a Unicorn harness, but they have not run on a camera; physical cadence remains unmeasured. Camera recording remains at the stock still-image rate.
+## Releases
+
+The first release, **v0.1.0-experimental**, is a GitHub prerelease. It packages the open-gate RAM kit together with the hardware-untested burst15 CP code change as a **separate manual experiment**. The burst15 design record stays `"deployable": false`, and its launcher runs the read-only level 34 check before any write. Read the [release notes](release/RELEASE_NOTES.md) and the [changelog](CHANGELOG.md) before running anything.
+
+The [15 fps burst prototype](burst/README.md) runs on the host. It exercises a per-shot request in the stock scheduler replay and measures capture-time spacing from existing ARWs. A two-byte patch site in the capture processor's interval selector is emulator-verified to change the Hi+ nominal request from 100 ms to 66 ms. A guarded CP code-write delivery level (32/33) and a read-only inspection build (34, no write path in the ELF) now exist, are built and pinned (Zig 0.13.0), and pass a Unicorn harness, but they have not run on a camera; physical cadence remains unmeasured. Camera recording remains at the stock still-image rate. The release bundles a separate manual trial (`burst/apply_burst15.py`, plus the `burst15_experimental` launchers); it is not part of the open-gate apply pipeline.
 
 The movie changes target RAM. Each desktop step also stages a helper on service flash and checks its removal. Cold booting clears runtime settings. It cannot confirm deletion of that file.
 
